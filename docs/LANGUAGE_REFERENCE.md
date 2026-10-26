@@ -257,7 +257,8 @@ Require invoice matches shape invoice_shape
 
 Use commas for multiple field names in `has fields`; `and` keeps its normal
 boolean meaning in conditions. Shape values use simple type names such as
-`text`, `number`, `boolean`, `list`, `record`, and `any`.
+`text`, `number`, `boolean`, `list`, `record`, `bytes`, `error`, `schedule`,
+and `any`.
 
 Current helpers include `count`, `first`, `last`, `unique`, `flatten`,
 `minimum` / `min`, `maximum` / `max`, `sum`, `average`, `reverse`, `sort`,
@@ -268,7 +269,8 @@ Current helpers include `count`, `first`, `last`, `unique`, `flatten`,
 `starts with ... in ...`, `ends with ... in ...`, `length`, `round`, `abs`,
 `replace`, `split`, `join`, `item`, `slice`, `keys`, `values`, `entries`,
 `has_fields`, `matches_shape`, `type of`, `bytes of`, `bytes from hex`,
-`text from bytes`, and `hex of`.
+`text from bytes`, `hex of`, `format`, `count from`, `repeat`, `cycle`,
+`error ... saying`, and `schedule of`.
 
 ### Arithmetic operators
 
@@ -291,6 +293,23 @@ volume equals side cubed
   for powers of 2 and 3. Decimal and fraction exponents must be whole
   numbers (fractional powers require an explicit float conversion).
 - Modulo or integer division by zero is a loud error for every numeric kind.
+
+Bitwise operations use whole numbers. Boolean `and` / `or` are unchanged.
+
+```text
+masked equals 6 bitwise and 3
+either equals 6 bitwise or 3
+mixed equals 6 bitwise xor 3
+flipped equals bitwise not of 0
+shifted equals 1 shifted left by 3
+back equals 8 shifted right by 1
+```
+
+- `bitwise or` binds loosest, then `bitwise xor`, then `bitwise and`, then
+  shifts, then `plus`. `1 plus 2 bitwise and 7` is `3`.
+- `bitwise not of` is two's-complement inversion, so `bitwise not of 0` is `-1`.
+- A shift count must be from 0 through 62. A negative shift, a non-integer,
+  or a shift that overflows is an error.
 
 ### Exact numbers: decimals and fractions
 
@@ -356,6 +375,71 @@ joined equals bytes "h" plus bytes of "i"
 - In JSON output, bytes are a tagged record
   (`{"__type": "bytes", "value": "6869"}`). A shape check for `bytes` matches
   that value; a shape check for `record` does not.
+
+### Text formatting
+
+`format` fills a template. A single record supplies named fields. Any other
+`with` clause supplies positional values, split on `and`.
+
+```text
+label equals format "{name} owes {amount:.2}" with record with "Ada" as name and decimal 19.9 as amount
+padded equals format "{0:*>6}" with 42
+grouped equals format "{0:,.2}" with 1234567.5
+```
+
+- `{{` and `}}` are literal braces. A missing field, a missing index, an
+  unclosed brace, or a bad spec fails the program.
+- After the colon, a spec may set an optional fill character and `<`, `>`, or
+  `^` alignment, a width, a `,` thousands separator, and `.N` precision from
+  0 through 28. Precision uses banker's rounding for decimals.
+- A fraction with a precision fails and asks for a decimal conversion.
+
+### Bounded lists
+
+`count`, `repeat`, and `cycle` build ordinary lists. They are eager and stop
+at 10,000 values.
+
+```text
+span equals count from 1 to 3
+taken equals count from 0 taking 3
+reps equals repeat "x" times 2
+cycled equals cycle list of 1, 2 taking 5
+```
+
+- `count from A to B` is inclusive. It is empty when B is less than A.
+- A negative count, or a count above 10,000, is an error. Cycling an empty
+  list for a positive count is an error.
+
+### Typed errors
+
+`error "<kind>" saying "<message>"` builds an error value. `Fail with` that
+value stores it as `last_error` when a `Try` recovers. A plain text failure
+still stores `{"message": "..."}`.
+
+```text
+problem equals error "parse" saying "bad json"
+Try:
+  Fail with problem
+Otherwise:
+  recovered_kind equals kind of last_error
+```
+
+### Schedules
+
+A schedule is an ordered list of steps. Devlish runs those steps with the
+existing sequential loop and journaled effects. It does not start parallel
+work.
+
+```text
+plan equals schedule of list of "read", "check", "write"
+nxt equals next step after "read" in plan
+done equals next step after "write" in plan
+```
+
+- `type of` a schedule is `"schedule"`. A shape check for `record` does not
+  match. `steps of plan` reads the `steps` field, the same field access a
+  record uses.
+- The next step after a missing step, or after the last step, is null.
 
 ### Pattern (regex) helpers
 

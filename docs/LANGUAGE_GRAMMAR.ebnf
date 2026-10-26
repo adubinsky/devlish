@@ -221,7 +221,9 @@ fail_statement      = "Fail with " , expression ;
  * Import and Use are compile-time composition; rule identity, inputs,
  * and policy defaults are documented in LANGUAGE_REFERENCE.md and APPLICATION.md.
  * Expression helpers include collection callbacks, records, lists, nested fields,
- * exact decimals/fractions, bytes, powers, regex, dates, and module-qualified reads.
+ * exact decimals/fractions, bytes, bitwise operators, format templates,
+ * bounded count/repeat/cycle lists, typed errors, schedules, powers, regex,
+ * dates, and module-qualified reads.
  * The simplified expression productions below do not enumerate those forms. *)
 
 (* HTTP requests *)

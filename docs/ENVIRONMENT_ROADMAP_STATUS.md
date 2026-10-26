@@ -41,11 +41,11 @@ Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server
 |--------|--------|-------|
 | DEVL-136 L6 arithmetic | Done in tree; close in Jira | modulo / // / ** |
 | DEVL-135 L5 bytes | Done in tree; close in Jira | tagged bytes, UTF-8 and hex codecs |
-| DEVL-137 L7 bitwise | Deferred | Until struct demand |
-| DEVL-140 L10 formatting | Deferred | Prompt templates use string concat for now |
-| DEVL-141 L11 iterators | Deferred | |
-| DEVL-142 L12 typed errors | Partial | `Fail with record` exists; richer taxonomy later |
-| DEVL-186 L13 concurrency | Deferred | |
+| DEVL-137 L7 bitwise | Done in tree; close in Jira | `bitwise and/or/xor/not`, shifts |
+| DEVL-140 L10 formatting | Done in tree; close in Jira | `format` alignment, width, grouping, precision |
+| DEVL-141 L11 iterators | Done in tree; close in Jira | bounded eager `count` / `repeat` / `cycle` |
+| DEVL-142 L12 typed errors | Done in tree; close in Jira | `error "kind" saying "message"`; string Fail unchanged |
+| DEVL-186 L13 concurrency | Done in tree; close in Jira | ordered `schedule of`; no parallel spawn |
 | DEVL-143..157 Tier-1 | In progress | math constants shipped; json placeholder; rest follow PYTHON_STDLIB_PARITY_PLAN |
 | DEVL-177..190 | Deferred | Effect-gated tourist modules |
 | DEVL-201..207 | Open | Reliability bugs — next pass |

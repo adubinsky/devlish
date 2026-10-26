@@ -31,8 +31,12 @@ the browser sandbox cannot execute native tools or access arbitrary files.
 | Records | `record with`, nested field reads and `Set` writes, keys, values, entries, field/shape checks, `type of` |
 | Text | uppercase, lowercase, trim, normalize whitespace, slugify, title/sentence case, words, contains/starts/ends, length, replace, split, join, item, slice |
 | Bytes | `bytes of` / `bytes "..."` / `bytes from text`, `bytes from hex`, `text from bytes`, `hex of`, `length of`, `plus` to join |
+| Text format | `format "<template>" with ...`: named record fields or positional `{0}` / `{}`, alignment, width, grouping, precision |
+| Bounded lists | `count from A to B`, `count from A taking N`, `repeat X times N`, `cycle LIST taking N` (eager, at most 10,000) |
+| Errors | `error "kind" saying "message"`; recovered `last_error` keeps that value. Plain `Fail with "text"` stays `{"message": "text"}` |
+| Schedules | `schedule of LIST`, `steps of`, `next step after X in PLAN`. Ordered steps only; no parallel spawn |
 | Patterns | matches the pattern, first/all matches, replace matches, split by pattern, ignoring case |
-| Numbers | word/symbol arithmetic, modulo, integer division, powers, squared/cubed, decimals, fractions, conversion, exact rounding |
+| Numbers | word/symbol arithmetic, modulo, integer division, powers, squared/cubed, bitwise and/or/xor/not, shifts, decimals, fractions, conversion, exact rounding |
 | Dates | add days, days between, business days between |
 | Effects | HTTP Get/Post/Put/Delete, `Ask the model`, current time, random number, `Run catalog tool` |
 | Checks | must/should validations, `Require`, `Verify`, `Expect` |

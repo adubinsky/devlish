@@ -565,6 +565,11 @@ enum BinaryOperator {
     Modulo,
     IntDivide,
     Power,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
     And,
     Or,
 }
@@ -579,6 +584,11 @@ impl BinaryOperator {
             Self::Modulo => "MOD",
             Self::IntDivide => "IDIV",
             Self::Power => "POW",
+            Self::BitAnd => "BAND",
+            Self::BitOr => "BOR",
+            Self::BitXor => "BXOR",
+            Self::ShiftLeft => "SHL",
+            Self::ShiftRight => "SHR",
             Self::And => "AND",
             Self::Or => "OR",
         }
@@ -7875,6 +7885,7 @@ fn parse_expression(raw: &str) -> Expression {
     // multiplication whose left side is a map (DEVL-132).
     if [
         "reduce ", "map ", "filter ", "reject ", "find ", "any of ", "all of ", "sort ",
+        "format ", "count from ", "repeat ", "cycle ", "schedule of ",
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
@@ -8304,6 +8315,112 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     }
     if let Some(rest) = strip_prefix_ci(value, "hex of ") {
         return Some(unary_builtin("hex_of_bytes", rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "bitwise not of ") {
+        return Some(unary_builtin("bitwise_not", rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "format ") {
+        if let Some((template, values)) = split_once_ci_outside_quotes(rest.trim(), " with ") {
+            let values = values.trim();
+            let arguments = if let Some(record) = strip_prefix_ci(values, "record ") {
+                vec![parse_expression(&format!("record {record}"))]
+            } else {
+                let parts = split_list_items(values);
+                if parts.is_empty() {
+                    Vec::new()
+                } else {
+                    parts
+                        .into_iter()
+                        .map(|part| parse_expression(part.trim()))
+                        .collect()
+                }
+            };
+            let mut arguments = arguments;
+            arguments.insert(0, parse_expression(template.trim()));
+            return Some(Expression::BuiltinCall {
+                name: "format_text".to_string(),
+                arguments,
+            });
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "count from ") {
+        let rest = rest.trim();
+        if let Some((start, end)) = split_once_ci_outside_quotes(rest, " to ") {
+            return Some(Expression::BuiltinCall {
+                name: "count_from_to".to_string(),
+                arguments: vec![parse_expression(start.trim()), parse_expression(end.trim())],
+            });
+        }
+        if let Some((start, count)) = split_once_ci_outside_quotes(rest, " taking ") {
+            return Some(Expression::BuiltinCall {
+                name: "count_taking".to_string(),
+                arguments: vec![
+                    parse_expression(start.trim()),
+                    parse_expression(count.trim()),
+                ],
+            });
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "repeat ") {
+        if let Some((value_text, count)) = split_once_ci_outside_quotes(rest.trim(), " times ") {
+            return Some(Expression::BuiltinCall {
+                name: "repeat_value".to_string(),
+                arguments: vec![
+                    parse_expression(value_text.trim()),
+                    parse_expression(count.trim()),
+                ],
+            });
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "cycle ") {
+        if let Some((list, count)) = split_once_ci_outside_quotes(rest.trim(), " taking ") {
+            return Some(Expression::BuiltinCall {
+                name: "cycle_taking".to_string(),
+                arguments: vec![
+                    parse_expression(list.trim()),
+                    parse_expression(count.trim()),
+                ],
+            });
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "error ") {
+        if let Some((kind, message)) = split_once_ci_outside_quotes(rest.trim(), " saying ") {
+            let kind = parse_expression(kind.trim());
+            let message = parse_expression(message.trim());
+            if let (
+                Expression::Literal(Value::String(kind_text)),
+                Expression::Literal(Value::String(message_text)),
+            ) = (&kind, &message)
+            {
+                if !kind_text.trim().is_empty() {
+                    return Some(Expression::Literal(json!({
+                        "__type": "error",
+                        "kind": kind_text,
+                        "message": message_text,
+                    })));
+                }
+            }
+            return Some(Expression::BuiltinCall {
+                name: "error_value".to_string(),
+                arguments: vec![kind, message],
+            });
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "schedule of ") {
+        return Some(unary_builtin("schedule_of", rest));
+    }
+    // `steps of <record>` stays ordinary field access. A schedule stores its
+    // ordered steps in that field, and existing plans already read it that way.
+    if let Some(rest) = strip_prefix_ci(value, "next step after ") {
+        if let Some((step, schedule)) = split_once_ci_outside_quotes(rest.trim(), " in ") {
+            return Some(Expression::BuiltinCall {
+                name: "next_step".to_string(),
+                arguments: vec![
+                    parse_expression(step.trim()),
+                    parse_expression(schedule.trim()),
+                ],
+            });
+        }
     }
 
     // find/filter/reject/any/all <list> where <field> <operator> <value>
@@ -9295,6 +9412,11 @@ fn split_binary_expression(value: &str) -> Option<(&str, BinaryOperator, &str)> 
     // Earlier needles split first and therefore bind loosest; exponentiation
     // sits last so it binds tighter than multiplication (DEVL-136).
     for (needle, operator) in [
+        (" bitwise or ", BinaryOperator::BitOr),
+        (" bitwise xor ", BinaryOperator::BitXor),
+        (" bitwise and ", BinaryOperator::BitAnd),
+        (" shifted right by ", BinaryOperator::ShiftRight),
+        (" shifted left by ", BinaryOperator::ShiftLeft),
         (" plus ", BinaryOperator::Add),
         (" minus ", BinaryOperator::Subtract),
         (" + ", BinaryOperator::Add),
@@ -14151,6 +14273,127 @@ Copy file from "/a" to "/b""#;
             json!({}),
         );
         assert!(error.contains("not a record"), "got: {error}");
+    }
+
+    #[test]
+    fn e2e_bitwise_operators_use_whole_numbers() {
+        let result = compile_and_run_ok(
+            "masked equals 6 bitwise and 3\n\
+             either equals 6 bitwise or 3\n\
+             mixed equals 6 bitwise xor 3\n\
+             flipped equals bitwise not of 0\n\
+             shifted equals 1 shifted left by 3\n\
+             back equals 8 shifted right by 1\n\
+             combined equals 1 plus 2 bitwise and 7",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("masked"), Some(&json!(2)));
+        assert_eq!(context.get("either"), Some(&json!(7)));
+        assert_eq!(context.get("mixed"), Some(&json!(5)));
+        assert_eq!(context.get("flipped"), Some(&json!(-1)));
+        assert_eq!(context.get("shifted"), Some(&json!(8)));
+        assert_eq!(context.get("back"), Some(&json!(4)));
+        assert_eq!(context.get("combined"), Some(&json!(3)));
+    }
+
+    #[test]
+    fn bitwise_rejects_a_negative_shift_and_a_decimal() {
+        let shift = compile_and_run_err("n equals 1 shifted left by -1", json!({}));
+        assert!(shift.contains("cannot be negative"), "got: {shift}");
+        let decimal = compile_and_run_err("n equals decimal 1 bitwise and 1", json!({}));
+        assert!(decimal.contains("whole number"), "got: {decimal}");
+    }
+
+    #[test]
+    fn e2e_format_padding_grouping_and_records() {
+        let result = compile_and_run_ok(
+            "label equals format \"{name} owes {amount:.2}\" with record with \"Ada\" as name and decimal 19.9 as amount\n\
+             padded equals format \"{0:*>6}\" with 42\n\
+             grouped equals format \"{0:,.2}\" with 1234567.5\n\
+             pair equals format \"{0} and {1}\" with \"left\" and \"right\"",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("label"), Some(&json!("Ada owes 19.90")));
+        assert_eq!(context.get("padded"), Some(&json!("****42")));
+        assert_eq!(context.get("grouped"), Some(&json!("1,234,567.50")));
+        assert_eq!(context.get("pair"), Some(&json!("left and right")));
+    }
+
+    #[test]
+    fn e2e_bounded_counts_repeat_and_cycle() {
+        let result = compile_and_run_ok(
+            "span equals count from 1 to 3\n\
+             taken equals count from 0 taking 3\n\
+             empty equals count from 3 to 1\n\
+             reps equals repeat \"x\" times 2\n\
+             cycled equals cycle list of 1, 2 taking 5",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("span"), Some(&json!([1, 2, 3])));
+        assert_eq!(context.get("taken"), Some(&json!([0, 1, 2])));
+        assert_eq!(context.get("empty"), Some(&json!([])));
+        assert_eq!(context.get("reps"), Some(&json!(["x", "x"])));
+        assert_eq!(context.get("cycled"), Some(&json!([1, 2, 1, 2, 1])));
+    }
+
+    #[test]
+    fn bounded_generators_reject_an_unbounded_or_huge_request() {
+        let error = compile_and_run_err("xs equals repeat \"x\" times 10001", json!({}));
+        assert!(error.contains("limited to"), "got: {error}");
+        let cycle = compile_and_run_err("xs equals cycle items taking 2", json!({ "items": [] }));
+        assert!(cycle.contains("empty list"), "got: {cycle}");
+    }
+
+    #[test]
+    fn e2e_typed_error_survives_recovery() {
+        let result = compile_and_run_ok(
+            "problem equals error \"parse\" saying \"bad json\"\nTry:\n  Fail with problem\nOtherwise:\n  recovered_kind equals kind of last_error\n  recovered_message equals message of last_error",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(
+            context.get("problem"),
+            Some(&json!({"__type": "error", "kind": "parse", "message": "bad json"}))
+        );
+        assert_eq!(context.get("recovered_kind"), Some(&json!("parse")));
+        assert_eq!(context.get("recovered_message"), Some(&json!("bad json")));
+    }
+
+    #[test]
+    fn plain_failure_keeps_the_message_record() {
+        let result = compile_and_run_ok(
+            "Try:\n  Fail with \"outer\"\nOtherwise:\n  recovered equals last_error",
+            json!({}),
+        );
+        assert_eq!(
+            context_of(&result).get("recovered"),
+            Some(&json!({"message": "outer"}))
+        );
+    }
+
+    #[test]
+    fn e2e_schedule_is_ordered_and_not_a_record() {
+        let result = compile_and_run_ok(
+            "plan equals schedule of list of \"read\", \"check\", \"write\"\n\
+             nxt equals next step after \"read\" in plan\n\
+             done equals next step after \"write\" in plan\n\
+             kind equals type of plan\n\
+             Require plan matches shape \"schedule\"",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("nxt"), Some(&json!("check")));
+        assert_eq!(context.get("done"), Some(&Value::Null));
+        assert_eq!(context.get("kind"), Some(&json!("schedule")));
+        let error = compile_and_run_err(
+            "plan equals schedule of list of \"read\"\n\
+             Require plan matches shape \"record\" otherwise fail with \"schedule is a record\"",
+            json!({}),
+        );
+        assert!(error.contains("schedule is a record"), "got: {error}");
     }
 
     #[test]

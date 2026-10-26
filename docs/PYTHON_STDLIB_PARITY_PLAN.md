@@ -95,13 +95,13 @@ From `crates/devlish_vm/src/lib.rs` (65 opcodes, 58 builtin arms) and
 | L4 | **Numeric tower: integer + Decimal + Fraction** -- SHIPPED (DEVL-134): `decimal 19.99` exact-from-source literals, `fraction 1 over 3` reduced rationals, tagged-JSON representation surviving journal/checkpoint/WASM, Python-style mixing rules (float mixes error loudly), `round ... to N decimal places` with 7 rounding modes (half-even default), exact sum/average/min/max/sort, checked 64-bit integer arithmetic. Remaining for the decimal module (DEVL-153): precision contexts, quantize. | f64-only breaks exact money math, `math.isqrt`, big ints, `decimal`, `fractions`. Critical for DealStar financial precision. | decimal, fractions, math(int ops), statistics(exact) |
 | L5 | **Bytes / binary value type + text<->bytes codecs** -- SHIPPED (DEVL-135): `bytes of` / `bytes "..."` / `bytes from text` encode UTF-8, `bytes from hex` decodes hex, `text from bytes` and `hex of` read them back, `plus` joins bytes. Tagged hex record (`{"__type": "bytes", "value": "6869"}`) survives journal/checkpoint/WASM. | Needed for every byte-oriented module. | base64, hashlib, hmac, struct, binascii, secrets |
 | L6 | **Arithmetic operators: modulo, integer division, exponent** -- SHIPPED (DEVL-136): `modulo`/`%`, `integer divided by`/`//`, `to the power of`/`**`/`^`, `squared`/`cubed`; Python semantics across the numeric tower (floor mod/div for int+fraction, dividend-sign `%` and truncating `//` for Decimal); power binds tighter than times; zero/overflow are loud errors. | No `%`, `//`, `**`. Pervasive across math/statistics/algorithms. | math, statistics, itertools, random |
-| L7 | **Bitwise operators (`and/or/xor/not/shift`)** | Needed for struct, hashing helpers, low-level parity. | struct, binascii, hashlib(helpers) |
-| L8 | **Deterministic randomness as a declared, journaled effect** | `random`/`secrets`/`uuid4` are nondeterministic; must be seeded and journaled so replay is deterministic. | random, secrets, uuid |
-| L9 | **Clock/now as a declared, journaled effect** | `time`, `datetime.now`, `uuid1`, `calendar(now)` read the wall clock; must be injected + journaled. | time, datetime(now), calendar, uuid |
-| L10 | **String formatting mini-language** | Padding, alignment, thousands separators, fixed precision, f-string-style interpolation. Devlish only has `plus` concatenation. | string, everything that formats output |
-| L11 | **Lazy iterators / bounded generators** | `itertools.count/cycle/repeat` are infinite; Devlish lists are eager. Offer lazy or explicitly-bounded variants. | itertools, functools(partial pipelines) |
-| L12 | **Richer typed errors / exception values** | Python modules raise typed exceptions; Devlish has `Fail`/`Try`/`Otherwise` only. Needed for faithful error surfaces. | json(parse errors), decimal, re, struct |
-| L13 | **Deterministic concurrency model** (added after scope correction) | Structured concurrency + journaled, replayable schedule so parallelism cannot make a governed run irreproducible. Later-phase design item. | threading, asyncio, multiprocessing |
+| L7 | **Bitwise operators** -- SHIPPED (DEVL-137): `bitwise and` / `bitwise or` / `bitwise xor` / `bitwise not of` / `shifted left by` / `shifted right by` on whole numbers. Boolean `and` / `or` are unchanged. Shifts are 0 through 62. | Needed for struct, hashing helpers, low-level parity. | struct, binascii, hashlib(helpers) |
+| L8 | **Deterministic randomness as a declared, journaled effect** -- SHIPPED (DEVL-138): `Draw a random number [between low and high] as <name>` is a `RANDOM_DRAW` host effect, permission `Randomness`, journaled for replay. | `random`/`secrets`/`uuid4` are nondeterministic; must be seeded and journaled so replay is deterministic. | random, secrets, uuid |
+| L9 | **Clock/now as a declared, journaled effect** -- SHIPPED (DEVL-139): `Get the current time as <name>` is a `CLOCK_NOW` host effect, permission `Clock`, journaled for replay. | `time`, `datetime.now`, `uuid1`, `calendar(now)` read the wall clock; must be injected + journaled. | time, datetime(now), calendar, uuid |
+| L10 | **String formatting mini-language** -- SHIPPED (DEVL-140): `format "<template>" with ...` supports named record fields, positional `{0}` / `{}`, fill and alignment, width, thousands separators, and fixed precision. | Padding, alignment, thousands separators, fixed precision, f-string-style interpolation. | string, everything that formats output |
+| L11 | **Bounded generators** -- SHIPPED (DEVL-141): `count from A to B`, `count from A taking N`, `repeat X times N`, and `cycle LIST taking N` build eager lists capped at 10,000 values. | `itertools.count/cycle/repeat` are infinite; Devlish lists are eager. Offer explicitly-bounded variants. | itertools, functools(partial pipelines) |
+| L12 | **Richer typed errors** -- SHIPPED (DEVL-142): `error "kind" saying "message"` is `{"__type":"error","kind","message"}`. `Fail with` that value stores it as `last_error`. A string failure still stores `{"message":"..."}`. | Python modules raise typed exceptions; Devlish has `Fail`/`Try`/`Otherwise` only. | json(parse errors), decimal, re, struct |
+| L13 | **Deterministic schedule** -- SHIPPED (DEVL-186): `schedule of LIST`, `steps of`, and `next step after X in PLAN` are an ordered step value. Execution stays on the existing sequential loop and journaled effects. Parallel spawn is not part of this cut, so threading, asyncio, and multiprocessing stay deferred. | Structured concurrency + journaled, replayable schedule so parallelism cannot make a governed run irreproducible. | threading, asyncio, multiprocessing |
 
 ## Tiers 1-3 - Module build order (one Jira ticket per module)
 
@@ -184,11 +184,10 @@ goal:
 - **Data services** — `sqlite3` (DEVL-189) and similar: expose via a declared
   data-service effect (the `SERVICE_CALL` path), not by embedding a DB engine in
   the VM.
-- **Concurrency** — `threading`, `asyncio`, `multiprocessing`: require a
-  **deterministic-concurrency design first** (L13 / DEVL-186 — structured
-  concurrency with a journaled, replayable schedule) so parallelism cannot make
-  a governed run irreproducible. Tracked as a language-design gap, not an
-  exclusion; the module tickets follow once L13 lands.
+- **Concurrency** — `threading`, `asyncio`, `multiprocessing` stay deferred.
+  L13 / DEVL-186 shipped an ordered `schedule of` value. Steps still run
+  through the existing sequential loop and journaled effects. Those modules
+  wait until a schedule can run as journaled steps without a parallel spawn.
 
 ### Genuinely deferred (for reasons other than sandboxing)
 

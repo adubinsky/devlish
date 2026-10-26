@@ -388,7 +388,8 @@ impl Vm {
                     map_from_pairs(vec![("symbol", json!(symbol)), ("value", value)]),
                 );
             }
-            "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "IDIV" | "POW" | "AND" | "OR" => {
+            "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "IDIV" | "POW" | "AND" | "OR" | "BAND"
+            | "BOR" | "BXOR" | "SHL" | "SHR" => {
                 self.execute_binary(instruction, op)?;
             }
             "EQ" | "NEQ" | "GT" | "GTE" | "LT" | "LTE" => {
@@ -459,6 +460,10 @@ impl Vm {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 };
+                let stored = is_error(&message).then(|| message);
+                if self.recover_with(host, &msg_str, stored) {
+                    return Ok(());
+                }
                 return Err(self.error(msg_str));
             }
             "LIST_BUILD" => {
@@ -1253,6 +1258,7 @@ impl Vm {
         let left = self.register_value(&string_field(instruction, "left")?)?;
         let right = self.register_value(&string_field(instruction, "right")?)?;
         let value = match op {
+            "BAND" | "BOR" | "BXOR" | "SHL" | "SHR" => bitwise_binary(op, &left, &right)?,
             "ADD" => {
                 // Two bytes values join. A bytes value mixed with a number is
                 // an error; mixed with text, it renders as hex below.
@@ -1927,10 +1933,21 @@ impl Vm {
     }
 
     fn recover_from_error(&mut self, host: &mut dyn HostEffects, message: &str) -> bool {
+        self.recover_with(host, message, None)
+    }
+
+    fn recover_with(
+        &mut self,
+        host: &mut dyn HostEffects,
+        message: &str,
+        value: Option<Value>,
+    ) -> bool {
         let Some(frame) = self.try_stack.pop() else {
             return false;
         };
-        let error_value = json!({ "message": message });
+        // A plain failure keeps the historical `{message}` record. A typed
+        // error keeps its kind and message for the Otherwise body (DEVL-142).
+        let error_value = value.unwrap_or_else(|| json!({ "message": message }));
         self.context
             .insert("last_error".to_string(), error_value.clone());
         self.results
@@ -2207,6 +2224,434 @@ fn text_from_bytes(value: &Value) -> Result<String, String> {
 fn hex_of_bytes(value: &Value) -> Result<String, String> {
     let bytes = byte_contents(value).ok_or_else(|| "Expected bytes".to_string())?;
     Ok(hex_encode(&bytes))
+}
+
+const MAX_GENERATED: i64 = 10_000;
+
+fn is_error(value: &Value) -> bool {
+    value.get(TYPE_TAG).and_then(Value::as_str) == Some("error")
+}
+
+fn is_schedule(value: &Value) -> bool {
+    value.get(TYPE_TAG).and_then(Value::as_str) == Some("schedule")
+}
+
+fn whole_number(value: &Value, purpose: &str) -> Result<i64, VmError> {
+    match as_numeric(value) {
+        Some(Numeric::Int(number)) => Ok(number),
+        _ => Err(numeric_error(format!("{purpose} requires a whole number"))),
+    }
+}
+
+fn bitwise_not(value: &Value) -> Result<Value, VmError> {
+    let number = whole_number(value, "Bitwise not")?;
+    Ok(json!(!number))
+}
+
+fn bitwise_binary(op: &str, left: &Value, right: &Value) -> Result<Value, VmError> {
+    let left = whole_number(left, "Bitwise operations")?;
+    let right = whole_number(right, "Bitwise operations")?;
+    let result = match op {
+        "BAND" => left & right,
+        "BOR" => left | right,
+        "BXOR" => left ^ right,
+        "SHL" | "SHR" => {
+            if right < 0 {
+                return Err(numeric_error("Shift count cannot be negative".to_string()));
+            }
+            if right >= 63 {
+                return Err(numeric_error(
+                    "Shift count must be between 0 and 62".to_string(),
+                ));
+            }
+            let amount = right as u32;
+            let shifted = if op == "SHL" {
+                left.checked_shl(amount)
+            } else {
+                left.checked_shr(amount)
+            };
+            shifted.ok_or_else(|| numeric_error("Bitwise shift overflowed".to_string()))?
+        }
+        _ => unreachable!("bitwise opcode"),
+    };
+    Ok(json!(result))
+}
+
+fn error_value(kind: &Value, message: &Value) -> Result<Value, VmError> {
+    let Some(kind) = kind.as_str() else {
+        return Err(numeric_error("An error kind must be text".to_string()));
+    };
+    let Some(message) = message.as_str() else {
+        return Err(numeric_error("An error message must be text".to_string()));
+    };
+    if kind.trim().is_empty() {
+        return Err(numeric_error("An error kind cannot be blank".to_string()));
+    }
+    Ok(json!({ TYPE_TAG: "error", "kind": kind, "message": message }))
+}
+
+fn schedule_of(value: &Value) -> Result<Value, VmError> {
+    let Some(steps) = value.as_array() else {
+        return Err(numeric_error(
+            "A schedule is built from a list of steps".to_string(),
+        ));
+    };
+    if steps.len() > MAX_GENERATED as usize {
+        return Err(numeric_error(format!(
+            "A schedule is limited to {MAX_GENERATED} steps"
+        )));
+    }
+    Ok(json!({ TYPE_TAG: "schedule", "steps": steps }))
+}
+
+fn schedule_steps(value: &Value) -> Result<Value, VmError> {
+    if !is_schedule(value) {
+        return Err(numeric_error("Expected a schedule".to_string()));
+    }
+    Ok(value.get("steps").cloned().unwrap_or_else(|| json!([])))
+}
+
+fn next_step(step: &Value, schedule: &Value) -> Result<Value, VmError> {
+    let steps = schedule_steps(schedule)?;
+    let Some(steps) = steps.as_array() else {
+        return Ok(Value::Null);
+    };
+    let position = steps.iter().position(|item| item == step);
+    Ok(position
+        .and_then(|index| steps.get(index + 1).cloned())
+        .unwrap_or(Value::Null))
+}
+
+fn bounded_len(count: i64, purpose: &str) -> Result<usize, VmError> {
+    if count < 0 {
+        return Err(numeric_error(format!("{purpose} cannot be negative")));
+    }
+    if count > MAX_GENERATED {
+        return Err(numeric_error(format!(
+            "{purpose} is limited to {MAX_GENERATED} values"
+        )));
+    }
+    Ok(count as usize)
+}
+
+fn count_from_to(start: &Value, end: &Value) -> Result<Value, VmError> {
+    let start = whole_number(start, "Count")?;
+    let end = whole_number(end, "Count")?;
+    if end < start {
+        return Ok(json!([]));
+    }
+    let count = end
+        .checked_sub(start)
+        .and_then(|span| span.checked_add(1))
+        .ok_or_else(|| numeric_error("Count is too large".to_string()))?;
+    let count = bounded_len(count, "Count")?;
+    let mut items = Vec::with_capacity(count);
+    for offset in 0..count as i64 {
+        items.push(json!(start + offset));
+    }
+    Ok(Value::Array(items))
+}
+
+fn count_taking(start: &Value, count: &Value) -> Result<Value, VmError> {
+    let start = whole_number(start, "Count")?;
+    let count = bounded_len(whole_number(count, "Count")?, "Count")?;
+    let mut items = Vec::with_capacity(count);
+    for offset in 0..count as i64 {
+        let number = start
+            .checked_add(offset)
+            .ok_or_else(|| numeric_error("Count overflowed".to_string()))?;
+        items.push(json!(number));
+    }
+    Ok(Value::Array(items))
+}
+
+fn repeat_value(value: &Value, count: &Value) -> Result<Value, VmError> {
+    let count = bounded_len(whole_number(count, "Repeat")?, "Repeat")?;
+    Ok(Value::Array(vec![value.clone(); count]))
+}
+
+fn cycle_taking(list: &Value, count: &Value) -> Result<Value, VmError> {
+    let Some(items) = list.as_array() else {
+        return Err(numeric_error("Cycle needs a list".to_string()));
+    };
+    let count = bounded_len(whole_number(count, "Cycle")?, "Cycle")?;
+    if count > 0 && items.is_empty() {
+        return Err(numeric_error("Cannot cycle an empty list".to_string()));
+    }
+    let cycled = (0..count)
+        .map(|index| items[index % items.len()].clone())
+        .collect();
+    Ok(Value::Array(cycled))
+}
+
+#[derive(Clone, Copy)]
+enum TextAlign {
+    Left,
+    Right,
+    Center,
+}
+
+struct TextSpec {
+    fill: char,
+    align: TextAlign,
+    width: Option<usize>,
+    grouping: bool,
+    precision: Option<usize>,
+}
+
+fn format_text(args: &[Value]) -> Result<String, VmError> {
+    let Some(template) = args.first().and_then(Value::as_str) else {
+        return Err(numeric_error("Format needs a text template".to_string()));
+    };
+    if template.len() > 100_000 {
+        return Err(numeric_error("Format template is too long".to_string()));
+    }
+    let values = &args[1..];
+    let record = match values {
+        [Value::Object(fields)]
+            if !is_bytes(&values[0]) && !is_error(&values[0]) && !is_schedule(&values[0]) =>
+        {
+            Some(fields)
+        }
+        _ => None,
+    };
+    let mut output = String::new();
+    let mut chars = template.chars().peekable();
+    let mut auto_index = 0usize;
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                output.push('{');
+                continue;
+            }
+            let mut body = String::new();
+            let mut closed = false;
+            for next in chars.by_ref() {
+                if next == '}' {
+                    closed = true;
+                    break;
+                }
+                body.push(next);
+            }
+            if !closed {
+                return Err(numeric_error(
+                    "Format template has an unclosed {".to_string(),
+                ));
+            }
+            let (name, spec) = body.split_once(':').unwrap_or((body.as_str(), ""));
+            let name = name.trim();
+            let value = if let Some(fields) = record {
+                if name.is_empty() {
+                    return Err(numeric_error(
+                        "A record format needs a field name".to_string(),
+                    ));
+                }
+                fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| numeric_error(format!("Format field \"{name}\" is missing")))?
+            } else {
+                let index = if name.is_empty() {
+                    let index = auto_index;
+                    auto_index += 1;
+                    index
+                } else {
+                    name.parse::<usize>().map_err(|_| {
+                        numeric_error(format!(
+                            "Format placeholder \"{name}\" is not a value index"
+                        ))
+                    })?
+                };
+                values
+                    .get(index)
+                    .cloned()
+                    .ok_or_else(|| numeric_error(format!("Format value {index} is missing")))?
+            };
+            output.push_str(&apply_format(&value, spec)?);
+        } else if ch == '}' {
+            if chars.peek() == Some(&'}') {
+                chars.next();
+                output.push('}');
+            } else {
+                return Err(numeric_error(
+                    "Format template has an unmatched }".to_string(),
+                ));
+            }
+        } else {
+            output.push(ch);
+        }
+        if output.len() > 100_000 {
+            return Err(numeric_error("Formatted text is too long".to_string()));
+        }
+    }
+    Ok(output)
+}
+
+fn apply_format(value: &Value, spec: &str) -> Result<String, VmError> {
+    let spec = parse_text_spec(spec)?;
+    let mut rendered = render_format_value(value, spec.precision)?;
+    if spec.grouping {
+        rendered = group_digits(&rendered);
+    }
+    if let Some(width) = spec.width {
+        let length = rendered.chars().count();
+        if length < width {
+            let pad = width - length;
+            let fill: String = std::iter::repeat(spec.fill).take(pad).collect();
+            rendered = match spec.align {
+                TextAlign::Left => format!("{rendered}{fill}"),
+                TextAlign::Right => format!("{fill}{rendered}"),
+                TextAlign::Center => {
+                    let left = pad / 2;
+                    let right = pad - left;
+                    format!(
+                        "{}{rendered}{}",
+                        std::iter::repeat(spec.fill).take(left).collect::<String>(),
+                        std::iter::repeat(spec.fill).take(right).collect::<String>()
+                    )
+                }
+            };
+        }
+    }
+    Ok(rendered)
+}
+
+fn parse_text_spec(spec: &str) -> Result<TextSpec, VmError> {
+    let mut chars = spec.chars().peekable();
+    let mut fill = ' ';
+    let mut align = TextAlign::Left;
+    if let Some(first) = chars.peek().copied() {
+        let second = spec.chars().nth(1);
+        if matches!(second, Some('<' | '>' | '^')) {
+            fill = first;
+            align = match second.unwrap() {
+                '<' => TextAlign::Left,
+                '>' => TextAlign::Right,
+                _ => TextAlign::Center,
+            };
+            chars.next();
+            chars.next();
+        } else if matches!(first, '<' | '>' | '^') {
+            align = match first {
+                '<' => TextAlign::Left,
+                '>' => TextAlign::Right,
+                _ => TextAlign::Center,
+            };
+            chars.next();
+        }
+    }
+    let rest: String = chars.collect();
+    let (width_text, after_width) = split_width(&rest);
+    let width = if width_text.is_empty() {
+        None
+    } else {
+        Some(
+            width_text
+                .parse::<usize>()
+                .map_err(|_| numeric_error(format!("Invalid format width \"{width_text}\"")))?,
+        )
+    };
+    let grouping = after_width.starts_with(',');
+    let precision_text = if grouping {
+        &after_width[1..]
+    } else {
+        after_width
+    };
+    let precision = if let Some(digits) = precision_text.strip_prefix('.') {
+        if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+            return Err(numeric_error(format!(
+                "Invalid format precision \"{precision_text}\""
+            )));
+        }
+        Some(digits.parse::<usize>().unwrap_or(0))
+    } else if precision_text.is_empty() {
+        None
+    } else {
+        return Err(numeric_error(format!("Invalid format spec \"{spec}\"")));
+    };
+    if precision.is_some_and(|places| places > 28) {
+        return Err(numeric_error(
+            "Format precision must be between 0 and 28".to_string(),
+        ));
+    }
+    Ok(TextSpec {
+        fill,
+        align,
+        width,
+        grouping,
+        precision,
+    })
+}
+
+fn split_width(text: &str) -> (&str, &str) {
+    let end = text
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(text.len());
+    (&text[..end], &text[end..])
+}
+
+fn render_format_value(value: &Value, precision: Option<usize>) -> Result<String, VmError> {
+    match as_numeric(value) {
+        Some(Numeric::Int(number)) => Ok(match precision {
+            Some(places) => format_fixed(&Decimal::from(number), places)?,
+            None => number.to_string(),
+        }),
+        Some(Numeric::Dec(decimal)) => Ok(match precision {
+            Some(places) => format_fixed(&decimal, places)?,
+            None => decimal.normalize().to_string(),
+        }),
+        Some(Numeric::Float(number)) => Ok(match precision {
+            Some(places) => format!("{number:.places$}"),
+            None => {
+                if number.fract() == 0.0 && number.is_finite() {
+                    format!("{number:.0}")
+                } else {
+                    format!("{number}")
+                }
+            }
+        }),
+        Some(Numeric::Frac(_, _)) if precision.is_some() => Err(numeric_error(
+            "Convert a fraction to a decimal before formatting a precision".to_string(),
+        )),
+        _ => Ok(value_as_str(value)),
+    }
+}
+
+fn format_fixed(decimal: &Decimal, places: usize) -> Result<String, VmError> {
+    use rust_decimal::RoundingStrategy;
+    let places_u32 = u32::try_from(places)
+        .map_err(|_| numeric_error("Format precision is too large".to_string()))?;
+    let rounded = decimal.round_dp_with_strategy(places_u32, RoundingStrategy::MidpointNearestEven);
+    let text = rounded.to_string();
+    if places == 0 {
+        return Ok(text.split('.').next().unwrap_or(text.as_str()).to_string());
+    }
+    let (integer, fraction) = text.split_once('.').unwrap_or((text.as_str(), ""));
+    Ok(format!("{integer}.{fraction:0<width$}", width = places))
+}
+
+fn group_digits(text: &str) -> String {
+    let (sign, rest) = text
+        .strip_prefix('-')
+        .map(|rest| ("-", rest))
+        .unwrap_or(("", text));
+    let (integer, fraction) = rest.split_once('.').unwrap_or((rest, ""));
+    let mut grouped = String::new();
+    for (index, ch) in integer.chars().rev().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    let integer: String = grouped.chars().rev().collect();
+    if fraction.is_empty() && !text.contains('.') {
+        format!("{sign}{integer}")
+    } else if fraction.is_empty() && text.contains('.') {
+        format!("{sign}{integer}.")
+    } else {
+        format!("{sign}{integer}.{fraction}")
+    }
 }
 
 pub fn as_numeric(value: &Value) -> Option<Numeric> {
@@ -3341,6 +3786,16 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
             })?,
             _ => number_value(number_as_f64(&args[0]).abs()).unwrap_or(Value::Null),
         },
+        "bitwise_not" => bitwise_not(&args[0])?,
+        "format_text" => Value::String(format_text(&args)?),
+        "count_from_to" => count_from_to(&args[0], &args[1])?,
+        "count_taking" => count_taking(&args[0], &args[1])?,
+        "repeat_value" => repeat_value(&args[0], &args[1])?,
+        "cycle_taking" => cycle_taking(&args[0], &args[1])?,
+        "error_value" => error_value(&args[0], &args[1])?,
+        "schedule_of" => schedule_of(&args[0])?,
+        "schedule_steps" => schedule_steps(&args[0])?,
+        "next_step" => next_step(&args[0], &args[1])?,
         // Bytes codecs (DEVL-135).
         "bytes_from_text" => bytes_from_text(args[0].as_str().ok_or_else(|| VmError {
             message: "bytes of needs text".to_string(),
@@ -3511,6 +3966,8 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
                 Value::Bool(_) => "boolean",
                 Value::Array(_) => "list",
                 Value::Object(_) if is_bytes(&args[0]) => "bytes",
+                Value::Object(_) if is_error(&args[0]) => "error",
+                Value::Object(_) if is_schedule(&args[0]) => "schedule",
                 Value::Object(_) => tagged_numeric_kind(&args[0]).unwrap_or("record"),
             };
             Value::String(t.to_string())
@@ -3897,7 +4354,11 @@ fn matches_shape(value: &Value, shape: &Value) -> bool {
         "boolean" | "bool" => value.is_boolean(),
         "list" | "array" => value.is_array(),
         "bytes" | "binary" => is_bytes(value),
-        "record" | "object" => value.is_object() && !is_bytes(value),
+        "error" => is_error(value),
+        "schedule" => is_schedule(value),
+        "record" | "object" => {
+            value.is_object() && !is_bytes(value) && !is_error(value) && !is_schedule(value)
+        }
         "missing" | "nil" | "null" => value.is_null(),
         _ => false,
     }
