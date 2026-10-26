@@ -2,40 +2,40 @@ use serde::Serialize;
 use serde_json::{json, Map, Number, Value};
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "native")]
-pub mod local_tools;
+pub mod artifact_validation;
 pub mod governed_run;
 pub mod integrity;
-pub mod artifact_validation;
+#[cfg(feature = "native")]
+pub mod local_tools;
 pub mod logutil;
 pub mod policy_log;
 
 #[cfg(feature = "native")]
+pub mod receipt_issuer;
+#[cfg(feature = "native")]
+pub mod receipt_journal;
+#[cfg(feature = "native")]
 pub mod service;
+#[cfg(all(test, feature = "native", target_os = "linux", target_arch = "x86_64"))]
+mod tool_broker_test_support;
 #[cfg(feature = "native")]
-pub mod verified_session;
-#[cfg(feature = "native")]
-pub mod tool_snapshot;
+pub mod tool_descriptors;
 #[cfg(feature = "native")]
 pub mod tool_image;
 #[cfg(feature = "native")]
 pub mod tool_landlock;
 #[cfg(feature = "native")]
-pub mod tool_descriptors;
-#[cfg(feature = "native")]
 pub mod tool_limits;
 #[cfg(feature = "native")]
-pub mod tool_syscalls;
+pub mod tool_reservations;
+#[cfg(feature = "native")]
+pub mod tool_snapshot;
 #[cfg(feature = "native")]
 pub mod tool_streams;
 #[cfg(feature = "native")]
-pub mod tool_reservations;
-#[cfg(all(test, feature = "native", target_os = "linux", target_arch = "x86_64"))]
-mod tool_broker_test_support;
+pub mod tool_syscalls;
 #[cfg(feature = "native")]
-pub mod receipt_issuer;
-#[cfg(feature = "native")]
-pub mod receipt_journal;
+pub mod verified_session;
 
 const FORMAT: &str = "devlish-bytecode";
 const FORMAT_VERSION: u8 = 0;
@@ -1592,6 +1592,17 @@ fn find_invalid_literal_argument(expr: &Expression) -> Option<String> {
                         found = Some(message);
                     }
                 }
+            } else if name == "bytes_from_text" || name == "bytes_from_hex" {
+                if let Some(Expression::Literal(Value::String(text))) = arguments.first() {
+                    let parsed = if name == "bytes_from_hex" {
+                        devlish_vm::parse_hex_bytes(text)
+                    } else {
+                        devlish_vm::bytes_from_text(text)
+                    };
+                    if let Err(message) = parsed {
+                        found = Some(message);
+                    }
+                }
             } else if name == "to_fraction" {
                 if let (
                     Some(Expression::Literal(Value::Number(n))),
@@ -1676,8 +1687,7 @@ fn rewrite_qualified_refs(
                 }
                 Some(exports) if !exports.contains(name.as_str()) => {
                     if error.is_none() {
-                        *error =
-                            Some(format!("The {module} module does not define '{name}'"));
+                        *error = Some(format!("The {module} module does not define '{name}'"));
                     }
                 }
                 Some(_) => {
@@ -1917,7 +1927,10 @@ pub struct LintWarning {
 ///
 /// Returns `Err` only when the source cannot be parsed at all; a clean parse
 /// with no findings yields an empty vector.
-pub fn lint_source(source: &str, options: CompileOptions) -> Result<Vec<LintWarning>, CompileError> {
+pub fn lint_source(
+    source: &str,
+    options: CompileOptions,
+) -> Result<Vec<LintWarning>, CompileError> {
     let mut collected: Vec<(std::path::PathBuf, String)> = Vec::new();
     let mut warnings = Vec::new();
     let mut reported = HashSet::new();
@@ -3323,12 +3336,7 @@ fn parse_case_statement(
                 &header_text,
                 "When requires an indented body",
             )?;
-            arms.push((
-                header_line,
-                header_text,
-                parse_expression(when_value),
-                body,
-            ));
+            arms.push((header_line, header_text, parse_expression(when_value), body));
         } else if arm_header.eq_ignore_ascii_case("otherwise") {
             if default_body.is_some() {
                 return Err(CompileError::single(
@@ -4581,7 +4589,8 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
 
     // Use the <name> module / Use <a> and <b> from the <name> module
     if let Some(rest) = strip_prefix_ci(line, "Use ") {
-        if let Some(parsed) = parse_use_module(rest.trim().trim_end_matches('.'), line_number, line)?
+        if let Some(parsed) =
+            parse_use_module(rest.trim().trim_end_matches('.'), line_number, line)?
         {
             return Ok(parsed);
         }
@@ -6898,7 +6907,9 @@ impl BytecodeCompiler {
             Expression::QualifiedRef { module, name } => {
                 // resolve_qualified_refs rewrites every QualifiedRef before
                 // bytecode emission; reaching one here is a compiler bug.
-                unreachable!("unresolved qualified reference {module}'s {name} at bytecode emission")
+                unreachable!(
+                    "unresolved qualified reference {module}'s {name} at bytecode emission"
+                )
             }
             Expression::Comprehension {
                 kind,
@@ -6906,7 +6917,14 @@ impl BytecodeCompiler {
                 binding,
                 accumulator,
                 body,
-            } => self.compile_comprehension(*kind, list, binding, accumulator.as_ref(), body, statement),
+            } => self.compile_comprehension(
+                *kind,
+                list,
+                binding,
+                accumulator.as_ref(),
+                body,
+                statement,
+            ),
         }
     }
 
@@ -7032,8 +7050,8 @@ impl BytecodeCompiler {
         // Initialize the accumulator/result before the loop.
         let acc_symbol = match kind {
             ComprehensionKind::Reduce => {
-                let (name, init) = accumulator
-                    .expect("reduce comprehension always carries an accumulator");
+                let (name, init) =
+                    accumulator.expect("reduce comprehension always carries an accumulator");
                 self.register_symbol(name);
                 let init_register = self.compile_expression(init, statement);
                 self.emit(
@@ -7581,9 +7599,9 @@ fn reject_recursive_methods(class_program: &ClassProgram) -> Result<(), CompileE
         if called.contains(target) {
             return true;
         }
-        called.iter().any(|next| {
-            visited.insert(next.clone()) && reaches(next, target, calls, visited)
-        })
+        called
+            .iter()
+            .any(|next| visited.insert(next.clone()) && reaches(next, target, calls, visited))
     }
     for method in &class_program.methods {
         let mut visited = HashSet::new();
@@ -8112,7 +8130,11 @@ fn strip_ignoring_case(value: &str) -> (&str, Option<Expression>) {
     }
 }
 
-fn regex_builtin(name: &str, mut arguments: Vec<Expression>, flags: Option<Expression>) -> Expression {
+fn regex_builtin(
+    name: &str,
+    mut arguments: Vec<Expression>,
+    flags: Option<Expression>,
+) -> Expression {
     if let Some(flags) = flags {
         arguments.push(flags);
     }
@@ -8225,7 +8247,65 @@ fn helper_comprehension(kind: ComprehensionKind, list: &str, helper: &str) -> Op
     })
 }
 
+fn folded_bytes_from_text(text: String) -> Expression {
+    match devlish_vm::bytes_from_text(&text) {
+        Ok(tagged) => Expression::Literal(tagged),
+        Err(_) => Expression::BuiltinCall {
+            name: "bytes_from_text".to_string(),
+            arguments: vec![Expression::Literal(Value::String(text))],
+        },
+    }
+}
+
+fn bytes_from_text_expr(rest: &str) -> Expression {
+    let rest = rest.trim();
+    if let Some((text, remainder)) = quoted_prefix(rest) {
+        if remainder.trim().is_empty() {
+            return folded_bytes_from_text(text);
+        }
+    }
+    unary_builtin("bytes_from_text", rest)
+}
+
 fn parse_builtin_call(value: &str) -> Option<Expression> {
+    // Bytes (DEVL-135). Quoted text and hex fold to a tagged literal; a bad
+    // hex literal is left as a call so compile-time validation reports it.
+    if let Some(rest) = strip_prefix_ci(value, "bytes from hex ") {
+        let rest = rest.trim();
+        if let Some((text, remainder)) = quoted_prefix(rest) {
+            if remainder.trim().is_empty() {
+                return Some(match devlish_vm::parse_hex_bytes(&text) {
+                    Ok(tagged) => Expression::Literal(tagged),
+                    Err(_) => Expression::BuiltinCall {
+                        name: "bytes_from_hex".to_string(),
+                        arguments: vec![Expression::Literal(Value::String(text))],
+                    },
+                });
+            }
+        }
+        return Some(unary_builtin("bytes_from_hex", rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "bytes from text ") {
+        return Some(bytes_from_text_expr(rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "bytes of ") {
+        return Some(bytes_from_text_expr(rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "bytes ") {
+        let rest = rest.trim();
+        if let Some((text, remainder)) = quoted_prefix(rest) {
+            if remainder.trim().is_empty() {
+                return Some(folded_bytes_from_text(text));
+            }
+        }
+    }
+    if let Some(rest) = strip_prefix_ci(value, "text from bytes ") {
+        return Some(unary_builtin("text_from_bytes", rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "hex of ") {
+        return Some(unary_builtin("hex_of_bytes", rest));
+    }
+
     // find/filter/reject/any/all <list> where <field> <operator> <value>
     for (prefix, builtin, kind) in [
         ("find ", "find_where", ComprehensionKind::Find),
@@ -8236,9 +8316,10 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     ] {
         if let Some(rest) = strip_prefix_ci(value, prefix) {
             if let Some((list, predicate)) = split_once_ci(rest.trim(), " where ") {
-                if let Some((field, operator, expected)) = parse_field_predicate(predicate.trim())
-                {
-                    return Some(predicate_builtin(builtin, list, &field, &operator, expected));
+                if let Some((field, operator, expected)) = parse_field_predicate(predicate.trim()) {
+                    return Some(predicate_builtin(
+                        builtin, list, &field, &operator, expected,
+                    ));
                 }
                 // General predicate over `item`, compiled as an inline loop
                 // (DEVL-132): `filter xs where item times 2 > 10`,
@@ -8340,10 +8421,7 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
                         kind: ComprehensionKind::Reduce,
                         list: Box::new(parse_expression(list.trim())),
                         binding: item,
-                        accumulator: Some((
-                            accum,
-                            Box::new(parse_expression(init.trim())),
-                        )),
+                        accumulator: Some((accum, Box::new(parse_expression(init.trim())))),
                         body: Box::new(parse_expression(transform.trim())),
                     });
                 }
@@ -8527,9 +8605,12 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
         }
     }
 
-    // UTF-8 byte length of text (or item count of a list).
+    // UTF-8 byte length of text, byte count of a bytes value, or item count of a list.
     if let Some(rest) = strip_prefix_ci(value, "length of ") {
         return Some(unary_builtin("length", rest));
+    }
+    if let Some(rest) = strip_prefix_ci(value, "type of ") {
+        return Some(unary_builtin("type_of", rest));
     }
     // count of X
     if let Some(rest) = strip_prefix_ci(value, "count of ") {
@@ -8686,10 +8767,8 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
         {
             let numerator = parse_expression(numerator.trim());
             let denominator = parse_expression(denominator.trim());
-            if let (
-                Expression::Literal(Value::Number(n)),
-                Expression::Literal(Value::Number(d)),
-            ) = (&numerator, &denominator)
+            if let (Expression::Literal(Value::Number(n)), Expression::Literal(Value::Number(d))) =
+                (&numerator, &denominator)
             {
                 if let (Some(n), Some(d)) = (n.as_i64(), d.as_i64()) {
                     if let Ok(tagged) = devlish_vm::fraction_json(n, d) {
@@ -8824,7 +8903,9 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     // replace X in Y with Z
     if let Some(rest) = strip_prefix_ci(value, "replace ") {
         if let Some((needle, after_in)) = split_once_ci_outside_quotes(rest.trim(), " in ") {
-            if let Some((haystack, replacement)) = split_once_ci_outside_quotes(after_in.trim(), " with ") {
+            if let Some((haystack, replacement)) =
+                split_once_ci_outside_quotes(after_in.trim(), " with ")
+            {
                 return Some(Expression::BuiltinCall {
                     name: "replace".to_string(),
                     arguments: vec![
@@ -9099,7 +9180,9 @@ fn parse_condition_expression(raw: &str) -> Expression {
     // pairing already used by validations and assertions)
     if let Some(target) = strip_suffix_ci(value, " is present") {
         return Expression::LogicalNot {
-            operand: Box::new(Expression::IsMissing(Box::new(parse_expression(target.trim())))),
+            operand: Box::new(Expression::IsMissing(Box::new(parse_expression(
+                target.trim(),
+            )))),
         };
     }
 
@@ -10335,7 +10418,10 @@ mod tests {
         match expr {
             Expression::LogicalNot { operand } => match *operand {
                 Expression::IsMissing(_) => {}
-                other => panic!("Expected LogicalNot(IsMissing), got LogicalNot({:?})", other),
+                other => panic!(
+                    "Expected LogicalNot(IsMissing), got LogicalNot({:?})",
+                    other
+                ),
             },
             other => panic!("Expected LogicalNot, got {:?}", other),
         }
@@ -10684,10 +10770,7 @@ Case kind of report:
     #[test]
     fn case_rejects_a_missing_when_and_a_when_after_otherwise() {
         let missing = compile_err("Case effect:\nPrint \"no\"");
-        assert!(
-            missing.contains("Case requires a When"),
-            "got: {missing}"
-        );
+        assert!(missing.contains("Case requires a When"), "got: {missing}");
         let missing_end = compile_err("Case effect:");
         assert!(
             missing_end.contains("Case requires a When"),
@@ -10696,10 +10779,7 @@ Case kind of report:
         let late = compile_err(
             "Case effect:\n  Otherwise:\n    Print \"other\"\n  When \"read_file\":\n    Print \"read\"",
         );
-        assert!(
-            late.contains("When cannot follow Otherwise"),
-            "got: {late}"
-        );
+        assert!(late.contains("When cannot follow Otherwise"), "got: {late}");
         let empty = compile_err("Case effect:\n  When:\n    Print \"read\"");
         assert!(empty.contains("When requires a value"), "got: {empty}");
         let missing_value = compile_err("Case :");
@@ -10741,9 +10821,8 @@ Case kind of report:
             foreign.contains("Case requires When or Otherwise"),
             "got: {foreign}"
         );
-        let indented = compile_err(
-            "Case effect:\n  When \"read\":\n    Print \"read\"\n   Print \"stray\"",
-        );
+        let indented =
+            compile_err("Case effect:\n  When \"read\":\n    Print \"read\"\n   Print \"stray\"");
         assert!(
             indented.contains("Unexpected indentation"),
             "got: {indented}"
@@ -10903,9 +10982,14 @@ Case kind of report:
             "address equals record with \"US\" as \"regionCode\"\nshape equals record with \"text\" as \"regionCode\"\nRequire address matches shape shape\nRespond with record with address as address and \"regionCode\" of address as region",
             json!({}),
         );
-        assert_eq!(result["response"], json!({"address":{"regionCode":"US"},"region":"US"}));
+        assert_eq!(
+            result["response"],
+            json!({"address":{"regionCode":"US"},"region":"US"})
+        );
         let result = compile_and_run_ok(
-            "Ask \"API response\" as verdict\nRespond with \"addressComplete\" of verdict", json!({"verdict":{"addressComplete":true}}));
+            "Ask \"API response\" as verdict\nRespond with \"addressComplete\" of verdict",
+            json!({"verdict":{"addressComplete":true}}),
+        );
         assert_eq!(result["response"], json!(true));
     }
 
@@ -11014,7 +11098,10 @@ Case kind of report:
         .expect_err("brackets outside text must remain invalid");
         assert_eq!(error.diagnostics.len(), 1);
         assert_eq!(error.diagnostics[0].line, 1);
-        assert!(error.diagnostics[0].message.contains("Unexpected '['"), "{error}");
+        assert!(
+            error.diagnostics[0].message.contains("Unexpected '['"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -12306,11 +12393,16 @@ greeting equals "hello""#;
     fn http_permission_preserves_case_sensitive_endpoint_paths() {
         let source = "Permissions:\n  HTTP requests to \"https://addressvalidation.googleapis.com/v1:validateAddress\"\nPost to \"https://addressvalidation.googleapis.com/v1:validateAddress\" with \"{}\" as result";
         let package = compile_ok(source);
-        assert_eq!(package["manifest"]["permissions"][0]["scope"],
-            "https://addressvalidation.googleapis.com/v1:validateAddress");
+        assert_eq!(
+            package["manifest"]["permissions"][0]["scope"],
+            "https://addressvalidation.googleapis.com/v1:validateAddress"
+        );
         let error = run_package_err(package, json!({}));
         assert!(!error.contains("Permission denied"), "{error}");
-        let changed = source.replace("Post to \"https://addressvalidation.googleapis.com/v1:validateAddress\"", "Post to \"https://addressvalidation.googleapis.com/v1:validateaddress\"");
+        let changed = source.replace(
+            "Post to \"https://addressvalidation.googleapis.com/v1:validateAddress\"",
+            "Post to \"https://addressvalidation.googleapis.com/v1:validateaddress\"",
+        );
         assert!(run_package_err(compile_ok(&changed), json!({})).contains("Permission denied"));
     }
 
@@ -12345,10 +12437,13 @@ Copy file from "/a" to "/b""#;
     fn set_absorbs_equal_to_filler_into_clean_name() {
         // Regression for DEVL-126: `set the discount equal to X` must assign
         // `discount`, not `the_discount_equal`.
-        let syms = symbols("order_total equals 5000\nSet the discount equal to order_total times 0.1");
+        let syms =
+            symbols("order_total equals 5000\nSet the discount equal to order_total times 0.1");
         assert!(syms.contains(&"discount".to_string()), "got: {syms:?}");
         assert!(
-            !syms.iter().any(|s| s.contains("the_discount") || s.contains("equal")),
+            !syms
+                .iter()
+                .any(|s| s.contains("the_discount") || s.contains("equal")),
             "filler leaked into the name: {syms:?}"
         );
     }
@@ -12380,7 +12475,10 @@ Copy file from "/a" to "/b""#;
         // Escape hatch: explicit underscores make one token that never has its
         // article stripped.
         let syms = symbols("Set the_white_house to 42");
-        assert!(syms.contains(&"the_white_house".to_string()), "got: {syms:?}");
+        assert!(
+            syms.contains(&"the_white_house".to_string()),
+            "got: {syms:?}"
+        );
     }
 
     #[test]
@@ -12409,7 +12507,10 @@ Copy file from "/a" to "/b""#;
     fn bracket_in_expression_is_a_hard_error() {
         let error = compile_err("line_items equals list of [1200, 450, 89]");
         assert!(error.contains("["), "got: {error}");
-        assert!(error.contains("list of"), "message should suggest `list of`: {error}");
+        assert!(
+            error.contains("list of"),
+            "message should suggest `list of`: {error}"
+        );
     }
 
     #[test]
@@ -12445,7 +12546,10 @@ Copy file from "/a" to "/b""#;
         let warnings = lint("known equals 10\ntotal equals known plus mistyped_var\nPrint total");
         assert_eq!(warnings.len(), 1, "got: {warnings:?}");
         assert_eq!(warnings[0].line, 2);
-        assert!(warnings[0].message.contains("mistyped_var"), "got: {warnings:?}");
+        assert!(
+            warnings[0].message.contains("mistyped_var"),
+            "got: {warnings:?}"
+        );
     }
 
     #[test]
@@ -12489,11 +12593,12 @@ Copy file from "/a" to "/b""#;
         // DEVL-127 Fix 4: `Respond with X` is lifted out of the method body into
         // return_value during class parsing, so the return value must be linted
         // separately or a typo there never warns.
-        let warnings = lint(
-            "Ops's Calculator:\n  total using amount:\n    Respond with misspelled_total",
-        );
+        let warnings =
+            lint("Ops's Calculator:\n  total using amount:\n    Respond with misspelled_total");
         assert!(
-            warnings.iter().any(|w| w.message.contains("misspelled_total")),
+            warnings
+                .iter()
+                .any(|w| w.message.contains("misspelled_total")),
             "expected a warning on the misspelled return value: {warnings:?}"
         );
     }
@@ -12535,7 +12640,9 @@ Copy file from "/a" to "/b""#;
         )
         .expect_err("param shadow should fail");
         assert!(
-            error.to_string().contains("Import name collision: approved"),
+            error
+                .to_string()
+                .contains("Import name collision: approved"),
             "got: {error}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -12588,7 +12695,10 @@ Copy file from "/a" to "/b""#;
             },
         )
         .expect("class with top-level import compiles");
-        assert!(package.contains("greet"), "method 'greet' should survive: {package}");
+        assert!(
+            package.contains("greet"),
+            "method 'greet' should survive: {package}"
+        );
     }
 
     // --- DEVL-127 Fix 1: apostrophe must not disarm the bracket guard ---
@@ -12596,7 +12706,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn possessive_apostrophe_does_not_bypass_bracket_guard() {
         let error = compile_err("note equals buyer's total plus [1, 2]");
-        assert!(error.contains("["), "possessive should not open a string: {error}");
+        assert!(
+            error.contains("["),
+            "possessive should not open a string: {error}"
+        );
     }
 
     #[test]
@@ -12618,7 +12731,10 @@ Copy file from "/a" to "/b""#;
     fn possessive_folds_into_name_with_underscore_connector() {
         // `Set salesperson's commission to 5` binds salesperson_commission,
         // readable back as `salesperson commission` (same sanitized name).
-        assert_eq!(sanitize_name("salesperson's commission"), "salesperson_commission");
+        assert_eq!(
+            sanitize_name("salesperson's commission"),
+            "salesperson_commission"
+        );
         assert_eq!(sanitize_name("owners' equity"), "owners_equity");
         assert_eq!(sanitize_name("o'brien total"), "obrien_total");
         // Contractions: bare apostrophe drops (the s is mid-word, not a
@@ -12689,7 +12805,10 @@ Copy file from "/a" to "/b""#;
     fn total_for_the_year_strips_to_total_for_year() {
         // Documented example: lowercase `the` is dropped from a multi-word name.
         let syms = symbols("Set total for the year to 1");
-        assert!(syms.contains(&"total_for_year".to_string()), "got: {syms:?}");
+        assert!(
+            syms.contains(&"total_for_year".to_string()),
+            "got: {syms:?}"
+        );
     }
 
     // --- DEVL-126 Fix 12: Set delimiter and filler behavior ---
@@ -12748,8 +12867,10 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn use_selective_binds_unqualified_symbol() {
-        let result =
-            compile_and_run_ok("Use pi and tau from the math module\nSet r to tau", json!({}));
+        let result = compile_and_run_ok(
+            "Use pi and tau from the math module\nSet r to tau",
+            json!({}),
+        );
         assert_eq!(
             result.get("context").and_then(|c| c.get("r")),
             Some(&json!(std::f64::consts::TAU)),
@@ -12806,8 +12927,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn duplicate_selective_use_symbol_is_a_collision_error() {
-        let error =
-            compile_err("Use pi from the math module\nUse pi from the math module");
+        let error = compile_err("Use pi from the math module\nUse pi from the math module");
         assert!(error.contains("collision"), "got: {error}");
     }
 
@@ -12897,7 +13017,10 @@ Copy file from "/a" to "/b""#;
         // Regression: the binary-operator splitter used to treat the
         // possessive apostrophe as a string opener, so everything right of
         // `math's` was "inside a quote" and never split (review of DEVL-131).
-        let result = compile_and_run_ok("Use the math module.\nSet r to math's tau times 2", json!({}));
+        let result = compile_and_run_ok(
+            "Use the math module.\nSet r to math's tau times 2",
+            json!({}),
+        );
         assert_eq!(
             result.get("context").and_then(|c| c.get("r")),
             Some(&json!(std::f64::consts::TAU * 2.0)),
@@ -13073,7 +13196,10 @@ Copy file from "/a" to "/b""#;
         )
         .expect("class program with Use compiles");
         let package: Value = serde_json::from_str(&json_text).expect("valid json");
-        assert!(package.get("methods").is_some(), "compiled as class program");
+        assert!(
+            package.get("methods").is_some(),
+            "compiled as class program"
+        );
     }
 
     #[test]
@@ -13092,12 +13218,10 @@ Copy file from "/a" to "/b""#;
             search_paths: vec![dir.to_string_lossy().to_string()],
         };
         // Direct access through helper's transitive Use must fail.
-        let error = compile_source_to_json(
-            "Use the helper module.\nSet r to math's pi",
-            options(&dir),
-        )
-        .expect_err("transitive qualified ref must error")
-        .to_string();
+        let error =
+            compile_source_to_json("Use the helper module.\nSet r to math's pi", options(&dir))
+                .expect_err("transitive qualified ref must error")
+                .to_string();
         assert!(error.contains("Unknown module 'math'"), "got: {error}");
 
         // helper's exported value (computed FROM math) is reachable.
@@ -13188,8 +13312,11 @@ Copy file from "/a" to "/b""#;
         // A flat Import is a textual include: a module the imported file Used
         // is visible for qualified refs in the importer.
         let dir = unique_module_dir("import_use_visible");
-        std::fs::write(dir.join("helper.dvl"), "Use the math module.\nhelped equals 1\n")
-            .expect("write helper");
+        std::fs::write(
+            dir.join("helper.dvl"),
+            "Use the math module.\nhelped equals 1\n",
+        )
+        .expect("write helper");
 
         let json_text = compile_source_to_json(
             "Import \"helper.dvl\"\nSet r to math's pi",
@@ -13238,7 +13365,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn qualified_ref_inside_branch_block_resolves() {
         // resolve_qualified_refs must recurse into child statement blocks.
-        let source = "Use the math module.\nflag equals true\nSet r to 0\nIf flag:\n  Set r to math's pi";
+        let source =
+            "Use the math module.\nflag equals true\nSet r to 0\nIf flag:\n  Set r to math's pi";
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
             result.get("context").and_then(|c| c.get("r")),
@@ -13486,7 +13614,11 @@ Copy file from "/a" to "/b""#;
              \x20 double using n:\n\
              \x20   respond with n times 2",
         );
-        assert_eq!(result["context"]["__return__"], json!(42), "got: {result:?}");
+        assert_eq!(
+            result["context"]["__return__"],
+            json!(42),
+            "got: {result:?}"
+        );
     }
 
     #[test]
@@ -13536,7 +13668,11 @@ Copy file from "/a" to "/b""#;
              \x20   temp equals n times 2\n\
              \x20   respond with temp",
         );
-        assert_eq!(result["context"]["__return__"], json!(11), "got: {result:?}");
+        assert_eq!(
+            result["context"]["__return__"],
+            json!(11),
+            "got: {result:?}"
+        );
     }
 
     #[test]
@@ -13668,16 +13804,16 @@ Copy file from "/a" to "/b""#;
             json!({}),
         );
         let context = context_of(&result);
-        assert_eq!(context["m"]["named"], json!({"user": "ann", "host": "example"}));
+        assert_eq!(
+            context["m"]["named"],
+            json!({"user": "ann", "host": "example"})
+        );
         assert_eq!(context.get("user"), Some(&json!("ann")));
     }
 
     #[test]
     fn e2e_regex_first_match_returns_null_when_no_match() {
-        let result = compile_and_run_ok(
-            "m equals first match of \"z+\" in \"abc\"",
-            json!({}),
-        );
+        let result = compile_and_run_ok("m equals first match of \"z+\" in \"abc\"", json!({}));
         assert_eq!(context_of(&result).get("m"), Some(&Value::Null));
     }
 
@@ -13764,10 +13900,7 @@ Copy file from "/a" to "/b""#;
             "p equals \"[\"\nx equals all matches of p in \"abc\"",
             json!({}),
         );
-        assert!(
-            error.contains("Invalid regular expression"),
-            "got: {error}"
-        );
+        assert!(error.contains("Invalid regular expression"), "got: {error}");
     }
 
     // DEVL-134: numeric tower (integer + Decimal + Fraction).
@@ -13799,19 +13932,13 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_decimal_plus_integer_stays_exact() {
-        let result = compile_and_run_ok(
-            "a equals decimal 19.99\nb equals a plus 5",
-            json!({}),
-        );
+        let result = compile_and_run_ok("a equals decimal 19.99\nb equals a plus 5", json!({}));
         assert_eq!(context_of(&result).get("b"), Some(&decimal_json("24.99")));
     }
 
     #[test]
     fn e2e_decimal_float_mixing_is_a_loud_error() {
-        let error = compile_and_run_err(
-            "a equals decimal 1.5\nb equals a plus 0.5",
-            json!({}),
-        );
+        let error = compile_and_run_err("a equals decimal 1.5\nb equals a plus 0.5", json!({}));
         assert!(
             error.contains("Cannot mix a decimal with a number"),
             "got: {error}"
@@ -13897,32 +14024,133 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_numeric_value_converts_decimal_to_number() {
-        let result = compile_and_run_ok(
-            "n equals numeric value of decimal 2.5",
-            json!({}),
-        );
+        let result = compile_and_run_ok("n equals numeric value of decimal 2.5", json!({}));
         assert_eq!(context_of(&result).get("n"), Some(&json!(2.5)));
     }
 
     #[test]
     fn e2e_decimal_concatenates_as_its_quantity() {
-        let result = compile_and_run_ok(
-            "msg equals \"total: \" plus decimal 19.99",
-            json!({}),
-        );
-        assert_eq!(
-            context_of(&result).get("msg"),
-            Some(&json!("total: 19.99"))
-        );
+        let result = compile_and_run_ok("msg equals \"total: \" plus decimal 19.99", json!({}));
+        assert_eq!(context_of(&result).get("msg"), Some(&json!("total: 19.99")));
     }
 
     #[test]
     fn e2e_plain_number_sort_is_numeric() {
+        let result = compile_and_run_ok("sorted equals sort list of 10, 2", json!({}));
+        assert_eq!(context_of(&result).get("sorted"), Some(&json!([2, 10])));
+    }
+
+    // DEVL-135: bytes value and text/hex codecs.
+
+    fn bytes_json(hex: &str) -> Value {
+        json!({"__type": "bytes", "value": hex})
+    }
+
+    #[test]
+    fn e2e_bytes_text_and_hex_are_the_same_value() {
         let result = compile_and_run_ok(
-            "sorted equals sort list of 10, 2",
+            "from_text equals bytes of \"hi\"\n\
+             from_literal equals bytes \"hi\"\n\
+             from_hex equals bytes from hex \"6869\"\n\
+             same equals yes if from_text equals from_hex\n\
+             kind equals type of from_text\n\
+             size equals length of from_text\n\
+             rendered equals hex of from_text\n\
+             plain equals text from bytes from_text",
             json!({}),
         );
-        assert_eq!(context_of(&result).get("sorted"), Some(&json!([2, 10])));
+        let context = context_of(&result);
+        assert_eq!(context.get("from_text"), Some(&bytes_json("6869")));
+        assert_eq!(context.get("from_literal"), Some(&bytes_json("6869")));
+        assert_eq!(context.get("from_hex"), Some(&bytes_json("6869")));
+        assert_eq!(context.get("same"), Some(&json!(true)));
+        assert_eq!(context.get("kind"), Some(&json!("bytes")));
+        assert_eq!(context.get("size"), Some(&json!(2)));
+        assert_eq!(context.get("rendered"), Some(&json!("6869")));
+        assert_eq!(context.get("plain"), Some(&json!("hi")));
+    }
+
+    #[test]
+    fn e2e_bytes_round_trip_unicode_and_join() {
+        let result = compile_and_run_ok(
+            "accent equals bytes of \"é\"\n\
+             joined equals bytes \"h\" plus accent\n\
+             text equals text from bytes joined\n\
+             label equals \"hex \" plus joined",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("accent"), Some(&bytes_json("c3a9")));
+        assert_eq!(context.get("joined"), Some(&bytes_json("68c3a9")));
+        assert_eq!(context.get("text"), Some(&json!("hé")));
+        assert_eq!(context.get("label"), Some(&json!("hex 68c3a9")));
+    }
+
+    #[test]
+    fn e2e_dynamic_bytes_from_text_and_hex() {
+        let result = compile_and_run_ok(
+            "note equals \"ab\"\n\
+             coded equals bytes of note\n\
+             digits equals \"6162\"\n\
+             from_digits equals bytes from hex digits",
+            json!({}),
+        );
+        let context = context_of(&result);
+        assert_eq!(context.get("coded"), Some(&bytes_json("6162")));
+        assert_eq!(context.get("from_digits"), Some(&bytes_json("6162")));
+    }
+
+    #[test]
+    fn invalid_hex_literal_is_a_compile_error() {
+        let error = compile_source_to_json(
+            "raw equals bytes from hex \"zz\"",
+            CompileOptions {
+                source_path: None,
+                search_paths: vec![],
+            },
+        )
+        .expect_err("bad hex literal fails");
+        assert!(error.to_string().contains("Invalid hex"), "got: {error}");
+    }
+
+    #[test]
+    fn invalid_dynamic_hex_and_utf8_fail_loudly() {
+        let hex_error = compile_and_run_err(
+            "digits equals \"abc\"\nraw equals bytes from hex digits",
+            json!({}),
+        );
+        assert!(
+            hex_error.contains("even number of digits"),
+            "got: {hex_error}"
+        );
+        let utf8_error = compile_and_run_err(
+            "raw equals bytes from hex \"ff\"\nplain equals text from bytes raw",
+            json!({}),
+        );
+        assert!(utf8_error.contains("not valid UTF-8"), "got: {utf8_error}");
+    }
+
+    #[test]
+    fn bytes_arithmetic_is_an_error() {
+        let error = compile_and_run_err("raw equals bytes \"a\"\nn equals raw plus 1", json!({}));
+        assert!(
+            error.contains("joined only with other bytes"),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn bytes_shape_is_not_a_record() {
+        compile_and_run_ok(
+            "raw equals bytes \"a\"\nRequire raw matches shape \"bytes\"",
+            json!({}),
+        );
+        let error = compile_and_run_err(
+            "raw equals bytes \"a\"\n\
+             Require raw matches shape \"record\" otherwise fail with \"not a record\"",
+            json!({}),
+        );
+        assert!(error.contains("not a record"), "got: {error}");
     }
 
     #[test]
@@ -13935,7 +14163,10 @@ Copy file from "/a" to "/b""#;
             },
         )
         .expect_err("bad decimal literal fails");
-        assert!(error.to_string().contains("Invalid decimal"), "got: {error}");
+        assert!(
+            error.to_string().contains("Invalid decimal"),
+            "got: {error}"
+        );
     }
 
     #[test]
@@ -13956,14 +14187,8 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_dynamic_zero_denominator_fails_at_runtime() {
-        let error = compile_and_run_err(
-            "d equals 0\nf equals fraction 1 over d",
-            json!({}),
-        );
-        assert!(
-            error.contains("denominator cannot be zero"),
-            "got: {error}"
-        );
+        let error = compile_and_run_err("d equals 0\nf equals fraction 1 over d", json!({}));
+        assert!(error.contains("denominator cannot be zero"), "got: {error}");
     }
 
     // DEVL-136: modulo, integer division, exponent.
@@ -14002,19 +14227,13 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_power_binds_tighter_than_times() {
-        let result = compile_and_run_ok(
-            "v equals 2 plus 3 times 2 to the power of 2",
-            json!({}),
-        );
+        let result = compile_and_run_ok("v equals 2 plus 3 times 2 to the power of 2", json!({}));
         assert_eq!(context_of(&result).get("v"), Some(&json!(14)));
     }
 
     #[test]
     fn e2e_float_modulo_and_floor_division() {
-        let result = compile_and_run_ok(
-            "f equals 7.5 modulo 2\nfd equals 7.5 // 2",
-            json!({}),
-        );
+        let result = compile_and_run_ok("f equals 7.5 modulo 2\nfd equals 7.5 // 2", json!({}));
         let context = context_of(&result);
         assert_eq!(context.get("f"), Some(&json!(1.5)));
         assert_eq!(context.get("fd"), Some(&json!(3)));
@@ -14070,15 +14289,10 @@ Copy file from "/a" to "/b""#;
     fn e2e_fractional_decimal_exponent_fails_loudly() {
         // A float exponent hits the mixing rule; a decimal fractional
         // exponent hits the whole-number requirement. Both are loud.
-        let mixing = compile_and_run_err(
-            "x equals decimal 2 to the power of 0.5",
-            json!({}),
-        );
+        let mixing = compile_and_run_err("x equals decimal 2 to the power of 0.5", json!({}));
         assert!(mixing.contains("Cannot mix a decimal"), "got: {mixing}");
-        let fractional = compile_and_run_err(
-            "x equals decimal 2 to the power of decimal 0.5",
-            json!({}),
-        );
+        let fractional =
+            compile_and_run_err("x equals decimal 2 to the power of decimal 0.5", json!({}));
         assert!(fractional.contains("whole numbers"), "got: {fractional}");
     }
 
@@ -14145,10 +14359,7 @@ Copy file from "/a" to "/b""#;
         );
         let response = result.get("response").cloned().unwrap_or(result);
         assert!(response.get("now").is_some(), "missing now: {response}");
-        let roll = response
-            .get("roll")
-            .and_then(Value::as_f64)
-            .expect("roll");
+        let roll = response.get("roll").and_then(Value::as_f64).expect("roll");
         assert!((1.0..=2.0).contains(&roll), "roll out of range: {roll}");
     }
 }

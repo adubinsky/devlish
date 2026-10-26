@@ -40,7 +40,7 @@ Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server
 | Ticket | Status | Notes |
 |--------|--------|-------|
 | DEVL-136 L6 arithmetic | Done in tree; close in Jira | modulo / // / ** |
-| DEVL-135 L5 bytes | Deferred | Needs tagged bytes value type |
+| DEVL-135 L5 bytes | Done in tree; close in Jira | tagged bytes, UTF-8 and hex codecs |
 | DEVL-137 L7 bitwise | Deferred | Until struct demand |
 | DEVL-140 L10 formatting | Deferred | Prompt templates use string concat for now |
 | DEVL-141 L11 iterators | Deferred | |

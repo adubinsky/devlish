@@ -267,7 +267,8 @@ Current helpers include `count`, `first`, `last`, `unique`, `flatten`,
 `title case`, `sentence case`, `words`, `contains ... in ...`,
 `starts with ... in ...`, `ends with ... in ...`, `length`, `round`, `abs`,
 `replace`, `split`, `join`, `item`, `slice`, `keys`, `values`, `entries`,
-`has_fields`, `matches_shape`, and `type_of`.
+`has_fields`, `matches_shape`, `type of`, `bytes of`, `bytes from hex`,
+`text from bytes`, and `hex of`.
 
 ### Arithmetic operators
 
@@ -327,6 +328,34 @@ plain equals numeric value of total
   19.99` is `"total: 19.99"`); in JSON output they appear as tagged records
   (`{"__type": "decimal", "value": "59.97"}`), so exactness survives
   journaling, checkpoints, and the browser runtime.
+
+### Bytes
+
+Binary values are exact bytes, not text. Text is encoded and decoded as UTF-8:
+
+```text
+payload equals bytes of "hi"
+same equals bytes "hi"
+raw equals bytes from hex "6869"
+plain equals text from bytes payload
+digits equals hex of payload
+size equals length of payload
+kind equals type of payload
+joined equals bytes "h" plus bytes of "i"
+```
+
+- `bytes of <text>`, `bytes from text <text>`, and `bytes "<text>"` encode UTF-8.
+  A quoted form folds at compile time.
+- `bytes from hex "<hex>"` reads an even number of hex digits. A bad quoted
+  literal is a compile error; a bad runtime value fails the program.
+- `text from bytes <bytes>` decodes UTF-8 and fails when the bytes are not
+  text. `hex of <bytes>` returns lowercase hex.
+- `length of` a bytes value is the byte count. `type of` returns `"bytes"`.
+  `plus` joins two bytes values. Arithmetic with a bytes value is an error.
+  Joining bytes with text renders the bytes as hex.
+- In JSON output, bytes are a tagged record
+  (`{"__type": "bytes", "value": "6869"}`). A shape check for `bytes` matches
+  that value; a shape check for `record` does not.
 
 ### Pattern (regex) helpers
 

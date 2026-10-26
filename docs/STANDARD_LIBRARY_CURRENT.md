@@ -1,6 +1,6 @@
 # Devlish Standard Library (Current)
 
-Last updated: 2026-10-09
+Last updated: 2026-10-25
 Status: Current implementation inventory.
 
 The Rust parser/compiler in `crates/devlish_core/src/lib.rs` and shared VM in
@@ -28,8 +28,9 @@ the browser sandbox cannot execute native tools or access arbitrary files.
 | Filesystem | Copy, move, create directory, delete, exists, metadata, listing, globbing |
 | Collections | count, first, last, unique, flatten, reverse, sort, map, filter, reject, find, reduce, any/all, group, index, partition, take, drop, zip, chunk, union, intersection, difference |
 | Aggregation | sum, average, minimum, maximum |
-| Records | `record with`, nested field reads and `Set` writes, keys, values, entries, field/shape checks, type inspection |
+| Records | `record with`, nested field reads and `Set` writes, keys, values, entries, field/shape checks, `type of` |
 | Text | uppercase, lowercase, trim, normalize whitespace, slugify, title/sentence case, words, contains/starts/ends, length, replace, split, join, item, slice |
+| Bytes | `bytes of` / `bytes "..."` / `bytes from text`, `bytes from hex`, `text from bytes`, `hex of`, `length of`, `plus` to join |
 | Patterns | matches the pattern, first/all matches, replace matches, split by pattern, ignoring case |
 | Numbers | word/symbol arithmetic, modulo, integer division, powers, squared/cubed, decimals, fractions, conversion, exact rounding |
 | Dates | add days, days between, business days between |

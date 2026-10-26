@@ -1254,14 +1254,28 @@ impl Vm {
         let right = self.register_value(&string_field(instruction, "right")?)?;
         let value = match op {
             "ADD" => {
-                // String concatenation when either operand is a string
-                if left.is_string() || right.is_string() {
+                // Two bytes values join. A bytes value mixed with a number is
+                // an error; mixed with text, it renders as hex below.
+                if !left.is_string() && !right.is_string() && (is_bytes(&left) || is_bytes(&right))
+                {
+                    let (Some(mut combined), Some(more)) =
+                        (byte_contents(&left), byte_contents(&right))
+                    else {
+                        return Err(self.error(
+                            "Bytes can be joined only with other bytes. Convert text with bytes of, or read text with text from bytes".to_string(),
+                        ));
+                    };
+                    combined.extend(more);
+                    bytes_from_slice(&combined).map_err(|message| self.error(message))?
+                } else if left.is_string() || right.is_string() {
                     let render = |value: &Value| match value {
                         Value::String(s) => s.clone(),
                         Value::Null => String::new(),
                         // Tagged numerics read as their quantity ("19.99"),
                         // not their JSON encoding.
-                        other if tagged_numeric_kind(other).is_some() => value_as_str(other),
+                        other if tagged_numeric_kind(other).is_some() || is_bytes(other) => {
+                            value_as_str(other)
+                        }
                         other => serde_json::to_string(other).unwrap_or_default(),
                     };
                     Value::String(format!("{}{}", render(&left), render(&right)))
@@ -1272,6 +1286,11 @@ impl Vm {
                 }
             }
             "SUB" | "MUL" | "DIV" | "MOD" | "IDIV" | "POW" => {
+                if is_bytes(&left) || is_bytes(&right) {
+                    return Err(self.error(
+                        "Bytes cannot be used in arithmetic. Join bytes with plus, or convert with text from bytes".to_string(),
+                    ));
+                }
                 if let (Some(l), Some(r)) = (as_numeric(&left), as_numeric(&right)) {
                     numeric_binary(op, l, r)?
                 } else {
@@ -2024,6 +2043,8 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 
 const TYPE_TAG: &str = "__type";
+/// Largest bytes value, matching the other single-value host limits.
+const MAX_BYTE_VALUE: usize = 1_048_576;
 
 /// Kind tag of a tagged numeric record, if the value is one.
 fn tagged_numeric_kind(value: &Value) -> Option<&str> {
@@ -2085,7 +2106,11 @@ pub fn fraction_json(numerator: i64, denominator: i64) -> Result<Value, String> 
         return Err("Fraction denominator cannot be zero".to_string());
     }
     fn gcd(a: i64, b: i64) -> i64 {
-        if b == 0 { a.abs() } else { gcd(b, a % b) }
+        if b == 0 {
+            a.abs()
+        } else {
+            gcd(b, a % b)
+        }
     }
     let divisor = gcd(numerator, denominator).max(1);
     let sign = if denominator < 0 { -1 } else { 1 };
@@ -2094,6 +2119,94 @@ pub fn fraction_json(numerator: i64, denominator: i64) -> Result<Value, String> 
         "numerator": sign * (numerator / divisor),
         "denominator": (denominator / divisor).abs(),
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Bytes (DEVL-135): a distinct binary value on the JSON data model. Stored as
+// lowercase hex ({"__type": "bytes", "value": "6869"}) so journals, checkpoints,
+// and the WASM boundary keep the exact bytes without a separate codec crate.
+// ---------------------------------------------------------------------------
+
+/// True when the value is a tagged bytes record.
+pub fn is_bytes(value: &Value) -> bool {
+    value.get(TYPE_TAG).and_then(Value::as_str) == Some("bytes")
+}
+
+/// Canonical tagged bytes value. Hex is lowercase so equal bytes compare equal.
+pub fn bytes_from_slice(bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > MAX_BYTE_VALUE {
+        return Err(format!("Bytes value is limited to {MAX_BYTE_VALUE} bytes"));
+    }
+    Ok(json!({ TYPE_TAG: "bytes", "value": hex_encode(bytes) }))
+}
+
+/// UTF-8 text as bytes. Shared with the compiler so `bytes "hello"` folds.
+pub fn bytes_from_text(text: &str) -> Result<Value, String> {
+    bytes_from_slice(text.as_bytes())
+}
+
+/// Parses hex text into bytes. Odd length and non-hex digits are errors.
+pub fn parse_hex_bytes(text: &str) -> Result<Value, String> {
+    let trimmed = text.trim();
+    bytes_from_slice(&decode_hex(trimmed)?)
+}
+
+fn byte_contents(value: &Value) -> Option<Vec<u8>> {
+    if !is_bytes(value) {
+        return None;
+    }
+    value
+        .get("value")
+        .and_then(Value::as_str)
+        .and_then(|hex| decode_hex(hex).ok())
+}
+
+fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
+    if text.len() % 2 != 0 {
+        return Err(format!(
+            "Hex bytes \"{text}\" must have an even number of digits"
+        ));
+    }
+    if text.len() / 2 > MAX_BYTE_VALUE {
+        return Err(format!("Bytes value is limited to {MAX_BYTE_VALUE} bytes"));
+    }
+    let digits = text.as_bytes();
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.chunks(2) {
+        let hi = hex_digit(pair[0]).ok_or_else(|| format!("Invalid hex bytes \"{text}\""))?;
+        let lo = hex_digit(pair[1]).ok_or_else(|| format!("Invalid hex bytes \"{text}\""))?;
+        bytes.push((hi << 4) | lo);
+    }
+    Ok(bytes)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
+}
+
+fn text_from_bytes(value: &Value) -> Result<String, String> {
+    let bytes = byte_contents(value).ok_or_else(|| "Expected bytes".to_string())?;
+    String::from_utf8(bytes).map_err(|_| "Bytes are not valid UTF-8 text".to_string())
+}
+
+fn hex_of_bytes(value: &Value) -> Result<String, String> {
+    let bytes = byte_contents(value).ok_or_else(|| "Expected bytes".to_string())?;
+    Ok(hex_encode(&bytes))
 }
 
 pub fn as_numeric(value: &Value) -> Option<Numeric> {
@@ -2176,10 +2289,16 @@ fn i128_to_i64(value: i128) -> Result<i64, VmError> {
 /// i128, so intermediate math cannot overflow.
 fn frac_value_i128(numerator: i128, denominator: i128) -> Result<Value, VmError> {
     fn gcd(a: i128, b: i128) -> i128 {
-        if b == 0 { a.abs() } else { gcd(b, a % b) }
+        if b == 0 {
+            a.abs()
+        } else {
+            gcd(b, a % b)
+        }
     }
     if denominator == 0 {
-        return Err(numeric_error("Fraction denominator cannot be zero".to_string()));
+        return Err(numeric_error(
+            "Fraction denominator cannot be zero".to_string(),
+        ));
     }
     let divisor = gcd(numerator, denominator).max(1);
     let numerator = i128_to_i64(numerator / divisor)?;
@@ -2190,8 +2309,7 @@ fn frac_value_i128(numerator: i128, denominator: i128) -> Result<Value, VmError>
 /// Integer power of a Decimal by repeated squaring with checked multiplies,
 /// so overflow is a loud error, not a panic. Negative exponents invert.
 fn decimal_int_pow(base: Decimal, exponent: i64) -> Result<Decimal, VmError> {
-    let overflow =
-        || numeric_error("Decimal arithmetic overflowed the exact range".to_string());
+    let overflow = || numeric_error("Decimal arithmetic overflowed the exact range".to_string());
     let (mut base, mut exponent, invert) = if exponent < 0 {
         if base.is_zero() {
             return Err(numeric_error(
@@ -2256,9 +2374,11 @@ pub fn numeric_binary(op: &str, left: Numeric, right: Numeric) -> Result<Value, 
                 }
                 _ => unreachable!(),
             };
-            result.map(|value| Value::Number(Number::from(value))).ok_or_else(|| {
-                numeric_error("Integer arithmetic overflowed 64-bit integers".to_string())
-            })
+            result
+                .map(|value| Value::Number(Number::from(value)))
+                .ok_or_else(|| {
+                    numeric_error("Integer arithmetic overflowed 64-bit integers".to_string())
+                })
         }
         (Float(a), Float(b)) => {
             if b == 0.0 && matches!(op, "MOD" | "IDIV") {
@@ -2333,9 +2453,7 @@ pub fn numeric_binary(op: &str, left: Numeric, right: Numeric) -> Result<Value, 
                 "MUL" => frac_value_i128(a * c, b * d),
                 "DIV" => frac_value_i128(a * d, b * c),
                 // Python Fraction semantics: floor division and floor-mod.
-                "IDIV" => {
-                    i128_to_i64(floor_div_i128(a * d, b * c)).map(|q| json!(q))
-                }
+                "IDIV" => i128_to_i64(floor_div_i128(a * d, b * c)).map(|q| json!(q)),
                 "MOD" => {
                     let quotient = floor_div_i128(a * d, b * c);
                     frac_value_i128(a * d - quotient * c * b, b * d)
@@ -2357,9 +2475,8 @@ pub fn numeric_binary(op: &str, left: Numeric, right: Numeric) -> Result<Value, 
                     } else {
                         (a, b, exponent)
                     };
-                    let exponent = u32::try_from(exponent).map_err(|_| {
-                        numeric_error("Fraction exponent is too large".to_string())
-                    })?;
+                    let exponent = u32::try_from(exponent)
+                        .map_err(|_| numeric_error("Fraction exponent is too large".to_string()))?;
                     let numerator = base_n.checked_pow(exponent);
                     let denominator = base_d.checked_pow(exponent);
                     match (numerator, denominator) {
@@ -2836,6 +2953,7 @@ fn typed_value(value: &Value) -> Value {
         Value::String(_) => "string",
         Value::Number(_) => "number",
         Value::Bool(_) => "boolean",
+        other if is_bytes(other) => "bytes",
         _ => "object",
     };
     json!({
@@ -3194,6 +3312,8 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
             let v = &args[0];
             if let Some(arr) = v.as_array() {
                 json!(arr.len())
+            } else if let Some(bytes) = byte_contents(v) {
+                json!(bytes.len())
             } else if let Some(s) = v.as_str() {
                 json!(s.len())
             } else {
@@ -3215,14 +3335,39 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
         },
         "abs" | "absolute_value" => match as_numeric(&args[0]) {
             Some(Numeric::Dec(d)) => decimal_json(d.abs()),
-            Some(Numeric::Frac(n, d)) => {
-                fraction_json(n.abs(), d).map_err(|message| VmError {
-                    message,
-                    events: Vec::new(),
-                })?
-            }
+            Some(Numeric::Frac(n, d)) => fraction_json(n.abs(), d).map_err(|message| VmError {
+                message,
+                events: Vec::new(),
+            })?,
             _ => number_value(number_as_f64(&args[0]).abs()).unwrap_or(Value::Null),
         },
+        // Bytes codecs (DEVL-135).
+        "bytes_from_text" => bytes_from_text(args[0].as_str().ok_or_else(|| VmError {
+            message: "bytes of needs text".to_string(),
+            events: Vec::new(),
+        })?)
+        .map_err(|message| VmError {
+            message,
+            events: Vec::new(),
+        })?,
+        "bytes_from_hex" => parse_hex_bytes(args[0].as_str().ok_or_else(|| VmError {
+            message: "bytes from hex needs text".to_string(),
+            events: Vec::new(),
+        })?)
+        .map_err(|message| VmError {
+            message,
+            events: Vec::new(),
+        })?,
+        "text_from_bytes" => {
+            Value::String(text_from_bytes(&args[0]).map_err(|message| VmError {
+                message,
+                events: Vec::new(),
+            })?)
+        }
+        "hex_of_bytes" => Value::String(hex_of_bytes(&args[0]).map_err(|message| VmError {
+            message,
+            events: Vec::new(),
+        })?),
         // Numeric tower conversions and rounding (DEVL-134).
         "to_decimal" => to_decimal(&args[0])?,
         "to_fraction" => {
@@ -3365,6 +3510,7 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
                 Value::Number(_) => "number",
                 Value::Bool(_) => "boolean",
                 Value::Array(_) => "list",
+                Value::Object(_) if is_bytes(&args[0]) => "bytes",
                 Value::Object(_) => tagged_numeric_kind(&args[0]).unwrap_or("record"),
             };
             Value::String(t.to_string())
@@ -3396,8 +3542,16 @@ fn value_as_str(value: &Value) -> String {
             Some("fraction") => format!(
                 "{}/{}",
                 fields.get("numerator").and_then(Value::as_i64).unwrap_or(0),
-                fields.get("denominator").and_then(Value::as_i64).unwrap_or(1),
+                fields
+                    .get("denominator")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1),
             ),
+            _ if is_bytes(value) => fields
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             _ => value.to_string(),
         },
         other => other.to_string(),
@@ -3742,7 +3896,8 @@ fn matches_shape(value: &Value, shape: &Value) -> bool {
         "number" | "numeric" => value.is_number(),
         "boolean" | "bool" => value.is_boolean(),
         "list" | "array" => value.is_array(),
-        "record" | "object" => value.is_object(),
+        "bytes" | "binary" => is_bytes(value),
+        "record" | "object" => value.is_object() && !is_bytes(value),
         "missing" | "nil" | "null" => value.is_null(),
         _ => false,
     }
@@ -3861,6 +4016,18 @@ fn sha256(input: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bytes_codec_round_trip_and_limit() {
+        let tagged = bytes_from_text("hi").expect("text");
+        assert_eq!(tagged, parse_hex_bytes("6869").expect("hex"));
+        assert_eq!(text_from_bytes(&tagged).expect("utf8"), "hi");
+        assert_eq!(hex_of_bytes(&tagged).expect("hex text"), "6869");
+        assert!(parse_hex_bytes("abc").unwrap_err().contains("even number"));
+        assert!(text_from_bytes(&parse_hex_bytes("ff").expect("byte")).is_err());
+        let too_big = vec![0u8; MAX_BYTE_VALUE + 1];
+        assert!(bytes_from_slice(&too_big).unwrap_err().contains("limited"));
+    }
+
     // Value: protects=JEV requires an object batch and JSON output before dispatch;
     // fails_when=either VM typed-effect guard is removed; why_new=no malformed JEV VM cases;
     // seam=none; no_claim=provider acceptance or release admission.
@@ -3963,7 +4130,10 @@ mod tests {
             "name,notes\nAda,\"first\r\n\r\nlast",
             "name,notes\nAda,\"escaped \"\"",
         ] {
-            assert_eq!(parse_csv(text).unwrap_err(), "unterminated quoted CSV field");
+            assert_eq!(
+                parse_csv(text).unwrap_err(),
+                "unterminated quoted CSV field"
+            );
         }
     }
 
