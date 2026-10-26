@@ -1,7 +1,8 @@
-# Security Backlog (Deferred While Language Features Are Prioritized)
+# Security re-review
 
-This project currently prioritizes language and parser feature completion.
-The items below are intentionally deferred and must be addressed before production deployment.
+This is step 3 in `docs/DOCUMENTATION.md`. Re-review the running application server and fix what that review finds after the application server and the Python-parity standard library.
+
+The items below are input to that review. They are not a track ahead of the server or the standard library.
 
 ## Service Runtime Isolation
 - Move service execution out-of-process (broker/worker boundary).
@@ -28,4 +29,4 @@ The items below are intentionally deferred and must be addressed before producti
 
 ---
 
-Status: deferred by decision while language features are completed first.
+Status: queued after the application server and the Python-parity standard library.

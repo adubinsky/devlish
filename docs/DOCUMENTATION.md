@@ -1,7 +1,17 @@
 # Devlish Documentation
 
-Last updated: 2026-10-19
+Last updated: 2026-10-25
 Status: Current documentation index.
+
+## Current build order
+
+1. **Application server.** [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280). `docs/WORKFLOW_APPLICATION_PLAN.md` is the active plan. Prove it on the existing `dvl_server` application.
+2. **Python-parity standard library.** [DEVL-130](https://dealstar.atlassian.net/browse/DEVL-130). `docs/PYTHON_STDLIB_PARITY_PLAN.md` starts after that server is working. The server needs this library.
+3. **Security re-review and fixes.** `docs/SECURITY_BACKLOG.md` follows the standard library.
+
+Paused until the application server is working: `dvl_workflow` (portfolio skills and the numbered example programs `00_chat` through `07_harness_echo`). There is no separate `dvl_examples` tree; those numbered programs are the example queue. Do not pull the next skill or example ahead of the server.
+
+`docs/DEVLISH_2_0_PLAN.md` is removed. It targeted the old `codex/devlish-2-0-foundation` path, including Ruby and JavaScript emitters. The current path is the Rust compiler and shared bytecode VM in `docs/NATIVE_COMPILATION_PLAN.md`.
 
 Use these as the current source of truth:
 - `docs/LANGUAGE_REFERENCE.md` - practical authoring guide

@@ -2,7 +2,7 @@
 
 Tracks Approach C (outbound-LLM focus) implementation against the plan.
 
-Last updated: 2026-09-20
+Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server, then the Python-parity standard library, then a security re-review (`docs/DOCUMENTATION.md`). The remaining rows below are not the current queue.
 
 ## Shipped in this pass
 

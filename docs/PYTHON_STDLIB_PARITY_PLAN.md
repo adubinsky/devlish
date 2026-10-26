@@ -1,8 +1,7 @@
 # Python-Parity Standard Library Plan
 
-Last updated: 2026-07-26
-Status: Build plan. Tickets tracked in Jira project DEVL under the "Python-parity
-standard library" epic.
+Last updated: 2026-10-25
+Status: Next after the application server. The server needs this library, so it is step 2 in `docs/DOCUMENTATION.md`, behind `docs/WORKFLOW_APPLICATION_PLAN.md` ([DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280)) and ahead of the security re-review. Tickets remain in Jira project DEVL under epic [DEVL-130](https://dealstar.atlassian.net/browse/DEVL-130). Internal module order below is unchanged.
 
 ## Goal
 

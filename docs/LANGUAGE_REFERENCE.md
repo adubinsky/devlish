@@ -15,8 +15,7 @@ For the current reserved-word lists and definitions, see
 For the current split between surface grammar, built-in nouns, and the actual
 core standard library, see `docs/STANDARD_LIBRARY_CURRENT.md`.
 
-For the concrete Devlish 2.0 architecture and execution plan, see
-`docs/DEVLISH_2_0_PLAN.md`.
+For the compiler and VM path, see `docs/NATIVE_COMPILATION_PLAN.md`.
 
 For the beginner-first teaching plan, see `docs/BEGINNER_COURSE.md`.
 

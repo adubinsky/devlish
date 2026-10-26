@@ -131,7 +131,7 @@ Then service "MessagingService" action "send_message" should have to "claims_rev
 
 ## Historical Scope
 
-The first test harness is aimed at the Devlish 2.0 tutorial subset:
+The first test harness targeted the early tutorial subset:
 - loading
 - extraction
 - validation
