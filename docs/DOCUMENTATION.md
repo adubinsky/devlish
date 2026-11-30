@@ -1,11 +1,11 @@
 # Devlish Documentation
 
-Last updated: 2026-10-25
+Last updated: 2026-10-26
 Status: Current documentation index.
 
 ## Current build order
 
-1. **Application server.** [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280). `docs/WORKFLOW_APPLICATION_PLAN.md` is the active plan. Prove it on the existing `dvl_server` application.
+1. **Application server.** [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280). `docs/WORKFLOW_APPLICATION_PLAN.md` is the active plan. `docs/WORKFLOW_APPLICATION_CONTRACT.md` is the current framework contract and capability audit. Prove it on the existing `dvl_server` application.
 2. **Python-parity standard library.** [DEVL-130](https://dealstar.atlassian.net/browse/DEVL-130). `docs/PYTHON_STDLIB_PARITY_PLAN.md` starts after that server is working. The server needs this library.
 3. **Security re-review and fixes.** `docs/SECURITY_BACKLOG.md` follows the standard library.
 
