@@ -12,6 +12,9 @@ use std::{
 use subtle::ConstantTimeEq;
 use tiny_http::{Header, Method, Request, Response, Server};
 
+#[cfg(unix)]
+mod workflow_state;
+
 const MAX_BODY: usize = 65_536;
 const RESPONSE_BUDGET: usize = 64_000;
 
@@ -19,6 +22,8 @@ struct State {
     profile: PathBuf,
     logs: PathBuf,
     token: String,
+    #[cfg(unix)]
+    workflows: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,7 +34,7 @@ struct RunRequest {
 
 pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     devlish_core::logutil::set_level(devlish_core::logutil::LogLevel::Error);
-    const USAGE: &str = "Usage: DEVLISH_VERIFIED_PROFILE=<operator-profile> devlish-core serve-verified --log-dir <private-directory> [--bind 127.0.0.1:7421]; provide DEVLISH_SERVE_TOKEN (64 hex characters) through the verified credential source";
+    const USAGE: &str = "Usage: DEVLISH_VERIFIED_PROFILE=<operator-profile> devlish-core serve-verified --log-dir <private-directory> [--bind 127.0.0.1:7421] [--workflow-state-dir <private-directory>]; provide DEVLISH_SERVE_TOKEN (64 hex characters) through the verified credential source";
     if args.len() == 2 && ["--help", "-h"].contains(&args[1].as_str()) {
         println!("{USAGE}");
         return Ok(());
@@ -37,7 +42,7 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     let mut options = BTreeMap::new();
     let mut index = 1;
     while index < args.len() {
-        if !["--log-dir", "--bind"].contains(&args[index].as_str())
+        if !["--log-dir", "--bind", "--workflow-state-dir"].contains(&args[index].as_str())
             || index + 1 >= args.len()
             || options
                 .insert(args[index].as_str(), args[index + 1].as_str())
@@ -75,10 +80,17 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     let logs = private_log_directory(Path::new(options.get("--log-dir").ok_or(USAGE)?))?;
     // Refuse to listen for an invalid deployment; every request admits afresh too.
     drop(VerifiedSession::admit(&profile, "server-startup", false)?);
+    #[cfg(unix)]
+    let workflows = options
+        .get("--workflow-state-dir")
+        .map(|path| private_log_directory(Path::new(path)))
+        .transpose()?;
     let state = State {
         profile,
         logs,
         token,
+        #[cfg(unix)]
+        workflows,
     };
     let server = Server::http(bind).map_err(|_| "verified service could not bind")?;
     println!("verified service listening on {}", server.server_addr());
@@ -149,6 +161,12 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             json!({"ok":true,"mode":"verified","execution_origin_verified":false}),
         );
     }
+    #[cfg(unix)]
+    if let Some(directory) = &state.workflows {
+        if request.url().starts_with("/v1/workflows/") {
+            return workflow_state::handle(request, state, directory);
+        }
+    }
     if request.method() != &Method::Post || request.url() != "/v1/run" {
         return reply(
             request,
@@ -156,39 +174,10 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             json!({"error":"unsupported verified endpoint"}),
         );
     }
-    // Deliberately no chunked upload, caller-selected profile/source/path/provider,
-    // raw-evidence switch, legacy compile/harness/resume or arbitrary tool endpoint.
-    if request
-        .headers()
-        .iter()
-        .any(|h| h.field.equiv("Transfer-Encoding"))
-    {
-        return reply(
-            request,
-            400,
-            json!({"error":"chunked requests are unsupported"}),
-        );
-    }
-    let Some(size) = request.body_length() else {
-        return reply(request, 411, json!({"error":"content length required"}));
+    let body = match read_body(&mut request) {
+        Ok(body) => body,
+        Err((status, error)) => return reply(request, status, json!({ "error": error })),
     };
-    if size > MAX_BODY {
-        return reply(
-            request,
-            413,
-            json!({"error":"request exceeds service limit"}),
-        );
-    }
-    let mut body = Vec::new();
-    if request
-        .as_reader()
-        .take(MAX_BODY as u64 + 1)
-        .read_to_end(&mut body)
-        .is_err()
-        || body.len() != size
-    {
-        return reply(request, 400, json!({"error":"invalid request body"}));
-    }
     let command: RunRequest = match serde_json::from_slice(&body) {
         Ok(command) => command,
         Err(_) => return reply(request, 400, json!({"error":"invalid verified request"})),
@@ -226,6 +215,35 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
         .expect("installed response sink");
     let (status, value) = execution_response(result, buffer, &command.session_id);
     reply(request, status, value)
+}
+
+fn read_body(request: &mut Request) -> Result<Vec<u8>, (u16, &'static str)> {
+    // Deliberately no chunked upload, caller-selected profile/source/path/provider,
+    // raw-evidence switch, legacy compile/harness/resume or arbitrary tool endpoint.
+    if request
+        .headers()
+        .iter()
+        .any(|h| h.field.equiv("Transfer-Encoding"))
+    {
+        return Err((400, "chunked requests are unsupported"));
+    }
+    let Some(size) = request.body_length() else {
+        return Err((411, "content length required"));
+    };
+    if size > MAX_BODY {
+        return Err((413, "request exceeds service limit"));
+    }
+    let mut body = Vec::new();
+    if request
+        .as_reader()
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+        .is_err()
+        || body.len() != size
+    {
+        return Err((400, "invalid request body"));
+    }
+    Ok(body)
 }
 
 fn execution_response(
