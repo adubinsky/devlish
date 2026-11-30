@@ -810,6 +810,44 @@ service. Deploying it to untrusted clients requires availability controls and
 protected execution/credential isolation. No successful response claims that
 signatures independently prove policy enforcement.
 
+### Durable workflow transitions
+
+On Unix, set `--workflow-state-dir` to a separate private, operator-owned
+directory to enable `GET` and `POST /v1/workflows/<workflow_id>`. Both routes
+use the verified service bearer token. The ID is case-sensitive and accepts
+1–64 ASCII letters, digits, underscores or hyphens. Use a dedicated state
+directory for each application and keep it with that deployment's logs.
+
+A transition request carries the last observed revision, a new policy-log
+session ID, and a record event. The first transition uses revision zero.
+
+```json
+{"expected_revision":0,"session_id":"review-001","event":{"kind":"select"}}
+```
+
+The server loads the previous committed state and passes `workflow_id`,
+`state` (initially null) and `event` to the signed program. The release's
+effect allowlist must contain only `respond`. The program returns one record
+decision. `{"commit":true,"state":{...}}` atomically publishes the next
+revision after successful policy logging. A response with `commit:false`
+returns HTTP 422 and preserves the current revision. The server returns the
+committed snapshot, including its revision, release digest and log session ID.
+
+The store serializes writes across processes sharing the state directory.
+A stale revision, reused session ID, or different signed release returns HTTP
+409. On conflict or uncertain delivery, read the current snapshot with GET
+and reconcile the event before issuing another POST. A successful state write
+survives a service restart. A crash can also leave a policy log without a
+committed revision. In that case an operator may retry against the current
+revision with a new session ID. The response-only restriction keeps
+reevaluation from repeating external effects. A signed release change requires
+a new workflow or a future explicit migration.
+
+The snapshot is operator-private application data. It stores the latest state
+in JSON. The policy logs record transition evidence separately. This API handles
+state transitions; durable VM continuations and reconciliation of external
+effects have their own lifecycle.
+
 ### Signed effect-attempt budgets
 
 Signed runtime permissions can include an `effect_budget` alongside the instruction

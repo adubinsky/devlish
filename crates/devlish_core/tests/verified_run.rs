@@ -964,10 +964,19 @@ impl VerifiedServer {
         Self::start_with_credentials(f, None)
     }
     fn start_with_credentials(f: &Fixture, credentials: Option<&std::path::Path>) -> Self {
+        Self::start_inner(f, credentials, None)
+    }
+    fn start_inner(
+        f: &Fixture,
+        credentials: Option<&std::path::Path>,
+        workflows: Option<&std::path::Path>,
+    ) -> Self {
         use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
         let logs = f.dir.join("http-logs");
-        fs::create_dir(&logs).unwrap();
-        fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+        if !logs.exists() {
+            fs::create_dir(&logs).unwrap();
+            fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let mut command = Command::new(env!("CARGO_BIN_EXE_devlish-core"));
         command
             .env("DEVLISH_VERIFIED_PROFILE", f.dir.join("profile.json"))
@@ -978,6 +987,9 @@ impl VerifiedServer {
             .arg(logs)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(directory) = workflows {
+            command.arg("--workflow-state-dir").arg(directory);
+        }
         if let Some(directory) = credentials {
             command
                 .env("DEVLISH_CREDENTIALS_DIR", directory)
@@ -1684,4 +1696,165 @@ fn catalog_tool_effect_is_not_admitted_without_a_qualified_native_launcher() {
     );
     assert!(!f.run().status.success());
     f.assert_no_dispatch();
+}
+
+#[cfg(unix)]
+fn workflow_directory(f: &Fixture) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f.dir.join("workflows");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflows_record_state_across_restart_and_reject_stale_events() {
+    let mut f = Fixture::new();
+    replace_compiled(
+        &mut f,
+        "program",
+        r#"Ask "Workflow ID?" as workflow_id
+Ask "State?" as state
+Ask "Event?" as event
+If kind of event is "reject":
+  Respond with record with false as commit and "rejected" as reason
+If state is nil:
+  state equals record with workflow_id as name and 0 as counter
+Set counter of state to counter of state plus 1
+Respond with record with true as commit and state as state"#,
+    );
+    let dir = workflow_directory(&f);
+    let path = "/v1/workflows/TEST-1";
+    let advance = |server: &VerifiedServer, revision, session, kind| {
+        server.request(
+            "POST",
+            path,
+            true,
+            &json!({"expected_revision":revision,"session_id":session,"event":{"kind":kind}})
+                .to_string(),
+        )
+    };
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(server.request("GET", path, false, "").0, 401);
+    assert_eq!(server.request("GET", path, true, "").0, 404);
+    assert_eq!(
+        server.request("GET", "/v1/workflows/bad.id", true, "").0,
+        400
+    );
+    let (status, initial) = advance(&server, 0, "workflow-first", "advance");
+    assert_eq!(status, 200, "{initial}");
+    assert_eq!(initial["revision"], 1);
+    assert_eq!(
+        server.request("GET", "/v1/workflows/test-1", true, "").0,
+        404
+    );
+    assert_eq!(initial["state"], json!({"name":"TEST-1","counter":1}));
+    drop(server);
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server.request("GET", path, true, ""),
+        (200, initial.clone())
+    );
+    assert_eq!(advance(&server, 0, "workflow-stale", "advance").0, 409);
+    assert_eq!(advance(&server, 1, "workflow-first", "advance").0, 409);
+    assert_eq!(advance(&server, 1, "workflow-rejected", "reject").0, 422);
+    assert_eq!(server.request("GET", path, true, ""), (200, initial));
+    let (status, next) = advance(&server, 1, "workflow-next", "advance");
+    assert_eq!(status, 200, "{next}");
+    assert_eq!(next["revision"], 2);
+    assert_eq!(next["state"]["counter"], 2);
+    assert!(f.dir.join("http-logs/workflow-next.jsonl").is_file());
+    assert!(f.dir.join("http-logs/workflow-rejected.jsonl").is_file());
+    assert!(!f.dir.join("http-logs/workflow-stale.jsonl").exists());
+    drop(server);
+
+    f.manifest["sequence"] = json!(6);
+    replace_compiled(
+        &mut f,
+        "program",
+        "Respond with record with false as commit",
+    );
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(advance(&server, 2, "different-release", "advance").0, 409);
+    assert!(!f.dir.join("http-logs/different-release.jsonl").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflows_refuse_releases_that_can_dispatch_other_effects() {
+    let mut f = Fixture::new();
+    replace_json(
+        &mut f,
+        "permissions",
+        json!({"format":"devlish-runtime-permissions","format_version":1,
+            "allowed_effects":["respond","clock_now"],"instruction_limit":10000}),
+    );
+    replace_json(
+        &mut f,
+        "tool-catalog",
+        json!({"format":"devlish-tool-catalog","format_version":1,
+            "host_effects":["respond","clock_now"]}),
+    );
+    let dir = workflow_directory(&f);
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/v1/workflows/TEST-1",
+                true,
+                r#"{"expected_revision":0,"session_id":"rejected","event":{}}"#,
+            )
+            .0,
+        403,
+    );
+    assert!(!f.dir.join("http-logs/rejected.jsonl").exists());
+    assert_eq!(
+        server.request("GET", "/v1/workflows/TEST-1", true, "").0,
+        404,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflow_can_reconcile_a_policy_log_without_a_state_commit() {
+    let mut f = Fixture::new();
+    replace_compiled(
+        &mut f,
+        "program",
+        "state equals record with true as recorded\nRespond with record with true as commit and state as state",
+    );
+    let dir = workflow_directory(&f);
+    let staging_path = dir.join(format!("{}.pending", sha256(b"TEST-1")));
+    fs::create_dir(&staging_path).unwrap();
+    let path = "/v1/workflows/TEST-1";
+    let event =
+        |session| json!({"expected_revision":0,"session_id":session,"event":{}}).to_string();
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request("POST", path, true, &event("failed-commit"))
+            .0,
+        503,
+    );
+    assert!(f.dir.join("http-logs/failed-commit.jsonl").is_file());
+    assert_eq!(server.request("GET", path, true, "").0, 404);
+    drop(server);
+
+    fs::remove_dir(staging_path).unwrap();
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request("POST", path, true, &event("failed-commit"))
+            .0,
+        409,
+    );
+    let (status, result) = server.request("POST", path, true, &event("retried-commit"));
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["revision"], 1);
+    assert_eq!(result["state"], json!({"recorded":true}));
 }

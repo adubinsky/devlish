@@ -244,6 +244,15 @@ impl VerifiedSession {
         self.llm_route.clone()
     }
 
+    /// Reducer workflows can be retried after a lost state commit because their
+    /// signed permissions allow only a response to the server's private sink.
+    pub fn response_only_release(&self) -> Option<&str> {
+        if self.allowed_effects.len() != 1 || !self.allowed_effects.contains("respond") {
+            return None;
+        }
+        self.log_context["release_manifest_sha256"].as_str()
+    }
+
     /// Consume the session, create its bound log, and execute through the shared
     /// guard. The caller must provide protected host adapters and log storage.
     /// Responses go through the approved host sink; no private VM envelope returns.
