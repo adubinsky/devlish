@@ -155,6 +155,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
         #[cfg(not(feature = "native"))]
         "serve-verified" => Err("verified service requires the native feature".into()),
         "disassemble" => run_disassemble(args),
+        "check" => {
+            let root = match &args[1..] {
+                [] => ".",
+                [path] if !path.starts_with('-') => path,
+                _ => return Err("Usage: devlish check [directory]".into()),
+            };
+            devlish_core::application_check::check(Path::new(root))?;
+            println!("Valid convention-v1 application");
+            Ok(())
+        }
         "validate" => run_validate(args),
         "lint" => run_lint(args),
         "evidence" => run_evidence(args),
@@ -188,6 +198,7 @@ fn print_help() {
 
 Usage:
   devlish                      Open the interactive model prompt
+  devlish check [directory]     Check a convention-v1 application without executing it
   devlish --run FILE            Execute a Devlish workflow (-r)
   devlish --server              Start the long-lived HTTP service (-s)
 
