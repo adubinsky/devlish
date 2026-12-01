@@ -1,5 +1,7 @@
 # Running Devlish
 
+For signed application deployment, see [the DEVL-228 package proposal and current release path](SIGNED_APPLICATION_PACKAGING.md). The source installation below provides the development CLI.
+
 Install from source with `make install`. The application is installed as
 `~/.local/bin/devlish`; that directory must be on PATH. `make install PREFIX=/usr/local`
 selects another installation prefix. Build tooling is a contributor requirement,
