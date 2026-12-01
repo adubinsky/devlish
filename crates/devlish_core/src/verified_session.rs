@@ -223,6 +223,7 @@ impl VerifiedSession {
                 "release_manifest_sha256":sha256(&manifest_bytes), "requirements_sha256":release.requirements_sha256,
                 "operator_requirements_sha256":sha256(&requirements_bytes), "operator_profile_sha256":sha256(&profile_bytes),
                 "evaluated_at":now, "sequence":manifest.sequence,"session_id":session,
+                "release_id":manifest.release_id,"application_name":manifest.workflow,
                 "runtime_file_sha256":runtime.sha256,
             "permissions_sha256":sha256(&permissions_bytes),"catalog_sha256":sha256(&catalog_bytes),"containment_sha256":sha256(&containment_bytes),
             "instruction_limit":controls.instruction_limit,"allowed_effects":controls.allowed_effects,

@@ -9,6 +9,8 @@ use std::io::{Read as IoRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(unix)]
+mod installed_application;
 mod harness;
 mod prompt;
 mod reports;
@@ -72,7 +74,16 @@ fn push_existing_path(paths: &mut Vec<String>, path: PathBuf) {
 }
 
 fn main() -> ExitCode {
-    match run(env::args().skip(1).collect()) {
+    let args = env::args().skip(1).collect();
+    #[cfg(unix)]
+    let result = match installed_application::entrypoint() {
+        Ok(Some((deployment, name))) => installed_application::launch(&deployment, &name, args),
+        Ok(None) => run(args),
+        Err(error) => Err(error),
+    };
+    #[cfg(not(unix))]
+    let result = run(args);
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -105,6 +116,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
 
     match args[0].as_str() {
+        #[cfg(unix)]
+        "pack-application" => installed_application::pack(&args[1..]),
+        #[cfg(unix)]
+        "install-application" => installed_application::install(&args[1..]),
         "--help" | "-h" | "help" => {
             print_help();
             Ok(())
@@ -1334,6 +1349,7 @@ devlish-core run examples/sample.dvl
 
 - `devlish-core compile <file>` - Compile to bytecode
 - `devlish-core run <file>` - Run a Devlish script
+- `devlish-core install-application BUNDLE --deployment PRIVATE_DIR [--update]` - Install a signed application on a supported Unix host
 - `devlish-core validate <file>` - Validate syntax
 - `devlish-core disassemble <file>` - Inspect bytecode
 - `devlish-core help` - Show all commands

@@ -1858,3 +1858,154 @@ fn verified_workflow_can_reconcile_a_policy_log_without_a_state_commit() {
     assert_eq!(result["revision"], 1);
     assert_eq!(result["state"], json!({"recorded":true}));
 }
+
+#[cfg(unix)]
+#[test]
+fn named_application_install_launch_and_upgrade() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let mut f = Fixture::new();
+    let target = match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "macos") => "aarch64-apple-darwin",
+        ("x86_64", "macos") => "x86_64-apple-darwin",
+        ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+        _ => return,
+    };
+    f.manifest["target"] = json!(target);
+    f.requirements["target"] = json!(target);
+    f.save();
+    let deployment = f.dir.join("deployment");
+    let bundle = f.dir.join("bundle");
+    let artifacts = bundle.join("artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    fs::create_dir(&deployment).unwrap();
+    fs::set_permissions(&deployment, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in ["trust.json", "requirements.json"] {
+        fs::copy(f.dir.join(name), deployment.join(name)).unwrap();
+    }
+    devlish_audit::admission::initialize(
+        &deployment.join("admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    for a in f.manifest["artifacts"].as_array().unwrap() {
+        let id = a["id"].as_str().unwrap();
+        let src = if id == "runtime" {
+            PathBuf::from(env!("CARGO_BIN_EXE_devlish-core"))
+        } else {
+            f.dir.join(id)
+        };
+        fs::copy(src, artifacts.join(id)).unwrap();
+    }
+    let copy_metadata = || {
+        for name in ["manifest.json", "signature.json"] {
+            fs::copy(f.dir.join(name), bundle.join(name)).unwrap();
+        }
+    };
+    copy_metadata();
+    let installer = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_devlish-core"))
+            .arg("install-application")
+            .arg(&bundle)
+            .arg("--deployment")
+            .arg(&deployment)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let launch = |args: &[&str]| {
+        Command::new(deployment.join("devlish-commands/test-release"))
+            .env("DEVLISH_VERIFIED_PROFILE", "/invalid")
+            .env("PATH", "/invalid")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for id in ["program", "policy", "tool-catalog", "runtime"] {
+        let path = artifacts.join(id);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"wrong").unwrap();
+        assert!(!installer(&[]).status.success(), "{id}");
+        fs::write(path, original).unwrap();
+    }
+    symlink(f.dir.join("policy"), artifacts.join("extra")).unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::remove_file(artifacts.join("extra")).unwrap();
+    fs::remove_file(artifacts.join("policy")).unwrap();
+    symlink(f.dir.join("policy"), artifacts.join("policy")).unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::remove_file(artifacts.join("policy")).unwrap();
+    fs::copy(f.dir.join("policy"), artifacts.join("policy")).unwrap();
+    assert!(!deployment.join("current").exists());
+    let original_sig = fs::read(bundle.join("signature.json")).unwrap();
+    fs::write(bundle.join("signature.json"), b"{}").unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::write(bundle.join("signature.json"), original_sig).unwrap();
+    for (field, value) in [
+        ("environment", json!("wrong")),
+        ("target", json!("wrong")),
+        ("authorized_release_keys", json!(["another-signer"])),
+        ("revocations_valid_until", json!(1)),
+        (
+            "revoked_manifest_sha256",
+            json!([sha256(&fs::read(bundle.join("manifest.json")).unwrap())]),
+        ),
+    ] {
+        let mut altered = f.requirements.clone();
+        altered[field] = value;
+        fs::write(deployment.join("requirements.json"), bytes(&altered)).unwrap();
+        assert!(!installer(&[]).status.success(), "{field}");
+    }
+    fs::write(deployment.join("requirements.json"), bytes(&f.requirements)).unwrap();
+    assert!(!deployment.join("current").exists());
+    let output = installer(&[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!installer(&[]).status.success());
+    let result = launch(&["--input", "{}"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("verified success"));
+    assert!(!launch(&["--input", "{}", "--profile", "weaker"])
+        .status
+        .success());
+    // A logging path collision must stop a run before it can respond.
+    fs::rename(deployment.join("logs"), deployment.join("saved-logs")).unwrap();
+    fs::write(deployment.join("logs"), b"occupied").unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+    fs::remove_file(deployment.join("logs")).unwrap();
+    fs::rename(deployment.join("saved-logs"), deployment.join("logs")).unwrap();
+    let pointer = deployment.join("current");
+    let first = fs::read_to_string(&pointer).unwrap();
+    let prev_manifest = fs::read(bundle.join("manifest.json")).unwrap();
+    let prev_sig = fs::read(bundle.join("signature.json")).unwrap();
+    f.manifest["sequence"] = json!(6);
+    f.save();
+    for name in ["manifest.json", "signature.json"] {
+        fs::copy(f.dir.join(name), bundle.join(name)).unwrap();
+    }
+    let update = installer(&["--update"]);
+    assert!(
+        update.status.success(),
+        "{}",
+        String::from_utf8_lossy(&update.stderr)
+    );
+    let latest = fs::read_to_string(&pointer).unwrap();
+    assert_ne!(latest, first);
+    // Model interruption after advancing the persistent floor but before publishing current.
+    fs::write(&pointer, &first).unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+    assert!(installer(&["--update"]).status.success());
+    assert_eq!(fs::read_to_string(&pointer).unwrap(), latest);
+    fs::write(bundle.join("manifest.json"), prev_manifest).unwrap();
+    fs::write(bundle.join("signature.json"), prev_sig).unwrap();
+    assert!(!installer(&["--update"]).status.success());
+    assert_eq!(fs::read_to_string(&pointer).unwrap(), latest);
+    fs::write(&pointer, first).unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+}
