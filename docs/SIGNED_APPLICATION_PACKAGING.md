@@ -69,6 +69,28 @@ artifacts and required build evidence before packaging. Use a new output
 directory. Cancellation leaves the deployment untouched. The operator still
 controls installation, revocation data and the durable rollback floor.
 
+## Provision at first launch
+
+A platform-authenticated app may include a trusted operator directory with
+`trust.json` and `requirements.json` alongside its release. Verify the app's
+publisher before accepting those files. Pass the directory explicitly from
+the launcher. Never use a directory selected by the downloaded workflow.
+
+```sh
+devlish-core install-application "$BUNDLE" --deployment "$DEPLOYMENT" --provision-from "$OPERATOR"
+"$DEPLOYMENT/devlish-commands/polaris" serve --port 17421
+```
+
+The destination parent must exist and be under operator control. For a new
+destination, the installer verifies the bundle, creates private admission
+state and generates a random local credential. Repeating the command preserves
+the credential and admission floor. Existing deployments require the same
+bootstrap bytes and trust file. Updates may advance the approved commit,
+sequence and revocation window while retaining prior revocations. A change
+to mandatory controls or signer policy requires separate operator review.
+After interruption retry with the same package. Missing state in an existing
+deployment requires recovery. The optional port is loopback only.
+
 ## Install
 
 Provision a private, operator-owned directory per application, with independently trusted `trust.json`, `requirements.json`, and an admission state. Specify the expected repository, commit, environment, platform, application name, policy identity, authorized signers, revocation window and sequence floor. The application directory and its ancestors are under operator control. Use a trusted Devlish bootstrap containing the install command.

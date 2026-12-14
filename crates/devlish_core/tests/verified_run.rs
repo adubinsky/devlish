@@ -1902,6 +1902,37 @@ fn named_application_install_launch_and_upgrade() {
         }
     };
     copy_metadata();
+    // An authenticated distribution can provision a new private deployment.
+    let fresh = f.dir.join("First Launch");
+    let provision = || {
+        Command::new(env!("CARGO_BIN_EXE_devlish-core"))
+            .arg("install-application")
+            .arg(&bundle)
+            .arg("--deployment")
+            .arg(&fresh)
+            .arg("--provision-from")
+            .arg(&f.dir)
+            .output()
+            .unwrap()
+    };
+    fs::write(bundle.join("signature.json"), b"{}").unwrap();
+    assert!(!provision().status.success());
+    assert!(!fresh.exists());
+    copy_metadata();
+    assert!(provision().status.success());
+    let token_file = fresh.join("credentials/DEVLISH_SERVE_TOKEN");
+    let token = fs::read(&token_file).unwrap();
+    assert_eq!(token.len(), 64);
+    assert_eq!(fs::metadata(&token_file).unwrap().permissions().mode() & 0o077, 0);
+    let pinned = fs::read(fresh.join("admission.json")).unwrap();
+    assert!(provision().status.success());
+    assert_eq!(fs::read(&token_file).unwrap(), token);
+    assert_eq!(fs::read(fresh.join("admission.json")).unwrap(), pinned);
+    let trusted = fs::read(f.dir.join("trust.json")).unwrap();
+    fs::write(f.dir.join("trust.json"), b"{}").unwrap();
+    assert!(!provision().status.success());
+    assert_eq!(fs::read(fresh.join("trust.json")).unwrap(), trusted);
+    fs::write(f.dir.join("trust.json"), trusted).unwrap();
     let installer = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_devlish-core"))
             .arg("install-application")
@@ -1989,6 +2020,18 @@ fn named_application_install_launch_and_upgrade() {
     for name in ["manifest.json", "signature.json"] {
         fs::copy(f.dir.join(name), bundle.join(name)).unwrap();
     }
+    let mut renewed = f.requirements.clone();
+    renewed["minimum_sequence"] = json!(6);
+    fs::write(f.dir.join("requirements.json"), bytes(&renewed)).unwrap();
+    assert!(provision().status.success());
+    assert_eq!(fs::read(&token_file).unwrap(), token);
+    fs::write(f.dir.join("requirements.json"), bytes(&f.requirements)).unwrap();
+    assert!(!provision().status.success());
+    assert_eq!(fs::read(fresh.join("requirements.json")).unwrap(), bytes(&renewed));
+    fs::remove_file(fresh.join("admission.json")).unwrap();
+    fs::write(f.dir.join("requirements.json"), bytes(&renewed)).unwrap();
+    assert!(!provision().status.success());
+    assert!(!fresh.join("admission.json").exists());
     let update = installer(&["--update"]);
     assert!(
         update.status.success(),

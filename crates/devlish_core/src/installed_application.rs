@@ -121,14 +121,23 @@ struct Package {
     digest: String,
     verified: ReleaseVerification,
 }
-fn inspect(bundle: &Path, root: &Path, stage: Option<&Path>) -> Result<Package> {
+mod provision;
+fn inspect(
+    bundle: &Path,
+    root: &Path,
+    stage: Option<&Path>,
+    proposed: Option<&[u8]>,
+) -> Result<Package> {
     let dir = open_dir(bundle)?;
     let artifacts = child(&dir, "artifacts", libc::O_DIRECTORY)?;
     let manifest = bytes(&dir, "manifest.json", MAX_METADATA_BYTES)?;
     let signature = bytes(&dir, "signature.json", MAX_METADATA_BYTES)?;
     let operator = open_dir(root)?;
     let trust = bytes(&operator, "trust.json", MAX_METADATA_BYTES)?;
-    let raw = bytes(&operator, "requirements.json", MAX_METADATA_BYTES)?;
+    let raw = match proposed {
+        Some(candidate) => candidate.to_vec(),
+        None => bytes(&operator, "requirements.json", MAX_METADATA_BYTES)?,
+    };
     let req: Requirements = serde_json::from_slice(&raw).map_err(msg)?;
     let host = match (std::env::consts::ARCH, std::env::consts::OS) {
         ("aarch64", "macos") => "aarch64-apple-darwin",
@@ -215,20 +224,29 @@ fn inspect(bundle: &Path, root: &Path, stage: Option<&Path>) -> Result<Package> 
     })
 }
 pub(super) fn install(args: &[String]) -> Result<()> {
-    if !matches!(args.len(), 3 | 4)
-        || args[1] != "--deployment"
-        || args.get(3).is_some_and(|v| v != "--update")
-    {
-        return Err(
-            "usage: install-application BUNDLE --deployment OPERATOR_DIRECTORY [--update]".into(),
-        );
-    }
+    let provisioning = match args {
+        [_, flag, _, option, directory] if flag=="--deployment" && option=="--provision-from" => {
+            let root = Path::new(&args[2]);
+            let operator = provision::Operator::load(Path::new(directory))?;
+            if !root.try_exists().map_err(msg)? {
+                operator.initialize(root, Path::new(&args[0]))?;
+            }
+            Some(operator)
+        }
+        [_,flag,_] if flag=="--deployment" => None,
+        [_,flag,_,update] if flag=="--deployment" && update=="--update" => None,
+        _ => return Err("usage: install-application BUNDLE --deployment DIRECTORY [--update | --provision-from TRUSTED_OPERATOR_DIRECTORY]".into()),
+    };
     let root = Path::new(&args[2]).canonicalize().map_err(msg)?;
     private(&root)?;
     let lock = open_dir(&root)?;
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err("another package installation is running".into());
     }
+    let proposed = match &provisioning {
+        Some(operator) if operator.check(&root)? => Some(operator.requirements.as_slice()),
+        _ => None,
+    };
     let releases = root.join("releases");
     let bin = root.join("devlish-commands");
     mkdir(&root.join("credentials"))?;
@@ -248,7 +266,7 @@ pub(super) fn install(args: &[String]) -> Result<()> {
         .map_err(msg)?;
     let result = (|| {
         mkdir(&stage.join("artifacts"))?;
-        let package = inspect(Path::new(&args[0]), &root, Some(&stage))?;
+        let package = inspect(Path::new(&args[0]), &root, Some(&stage), proposed)?;
         let command = bin.join(&package.manifest.workflow);
         let pointer = root.join("current");
         let existing = fs::symlink_metadata(&command).is_ok();
@@ -258,7 +276,7 @@ pub(super) fn install(args: &[String]) -> Result<()> {
             );
         }
         if existing {
-            if args.len() != 4 {
+            if args.len() != 4 && provisioning.is_none() {
                 return Err("command already exists; an upgrade requires --update".into());
             }
             let installed = bytes(
@@ -276,7 +294,7 @@ pub(super) fn install(args: &[String]) -> Result<()> {
         }
         let dest = releases.join(&package.digest);
         if dest.exists() {
-            let installed = inspect(&dest, &root, None)?;
+            let installed = inspect(&dest, &root, None, proposed)?;
             if installed.digest != package.digest {
                 return Err("invalid existing release".into());
             }
@@ -285,6 +303,12 @@ pub(super) fn install(args: &[String]) -> Result<()> {
             sync_dir(&releases)?;
         }
         let _floor = package.verified.admit(&root.join("admission.json"))?;
+        if let Some(raw) = proposed {
+            let pending = stage.with_extension("requirements");
+            save(&pending, raw, 0o600)?;
+            fs::rename(&pending, root.join("requirements.json")).map_err(msg)?;
+            sync_dir(&root)?;
+        }
         if !existing {
             let bootstrap = devlish_audit::read_bounded(
                 &std::env::current_exe().map_err(msg)?,
@@ -329,7 +353,10 @@ pub(super) fn entrypoint() -> Result<Option<(PathBuf, String)>> {
         return Ok(None);
     }
     Ok(Some((
-        bin.parent().ok_or("invalid deployment root")?.to_owned(),
+        bin.parent()
+            .ok_or("invalid deployment root")?
+            .canonicalize()
+            .map_err(msg)?,
         exe.file_name()
             .and_then(|s| s.to_str())
             .ok_or("invalid command name")?
@@ -347,7 +374,7 @@ pub(super) fn launch(root: &Path, name: &str, args: Vec<String>) -> Result<()> {
     }
     let dest = root.join("releases").join(&digest);
     private(&dest)?;
-    let package = inspect(&dest, root, None)?;
+    let package = inspect(&dest, root, None, None)?;
     if digest != package.digest || name != package.manifest.workflow {
         return Err("installed command does not match approved release".into());
     }
@@ -358,11 +385,22 @@ pub(super) fn launch(root: &Path, name: &str, args: Vec<String>) -> Result<()> {
     let logs = root.join("logs");
     mkdir(&logs)?;
     match args.as_slice() {
-        [s] if s == "serve" => {
+        [s, options @ ..] if s == "serve" => {
+            cmd.arg("serve-verified");
+            match options {
+                [] => {}
+                [flag, value] if flag == "--port" => {
+                    let port = value.parse::<u16>().map_err(msg)?;
+                    if port < 1024 {
+                        return Err("choose an unprivileged loopback port".into());
+                    }
+                    cmd.arg("--bind").arg(format!("127.0.0.1:{port}"));
+                }
+                _ => return Err("usage: serve [--port PORT]".into()),
+            }
             let states = root.join("workflows");
             mkdir(&states)?;
-            cmd.arg("serve-verified")
-                .arg("--log-dir")
+            cmd.arg("--log-dir")
                 .arg(logs)
                 .arg("--workflow-state-dir")
                 .arg(states);
