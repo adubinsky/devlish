@@ -22,6 +22,53 @@ Once the authority returns the signed envelope, assemble a distributable directo
 devlish-core pack-application "$ARTIFACTS" --manifest manifest.json --signature signature.json --output "$BUNDLE"
 ```
 
+## Sign and package with macOS Keychain
+
+On the publisher Mac, build the CLI with the Swift bridge using Xcode command
+line tools and Rust. The signing Mac needs a Secure Enclave and an unlocked
+graphical session. Receiving machines use the ordinary installer.
+
+```sh
+make macos-publisher
+publisher=crates/devlish_core/target/publisher/devlish-core
+service=org.example.releases
+key_id=example-1
+"$publisher" keychain enroll "$service" "$key_id"
+```
+
+Choose a stable service and key ID. To reuse a deployed identity, use its
+existing service and ID and skip enrollment. Enrollment displays a native
+confirmation before creating a key. Repeating it returns the existing public
+entry. The operator independently verifies this entry before adding it to
+the keys in trust.json and authorizing its ID in requirements.json. Protect
+these operator files separately from the candidate application.
+
+Keychain holds a sealed Ed25519 seed. The Secure Enclave protects the P-256
+key that unlocks it after user authentication. CryptoKit briefly holds the
+unsealed signing key in process memory. Plan for a separately authorized
+replacement key if this Mac is lost. Signing never creates a missing key.
+
+From the directory containing the prepared artifacts and v1 manifest, use
+the operator's trusted files to check the candidate and then sign it.
+
+```sh
+"$publisher" pack-application artifacts --manifest manifest.json \
+  --keychain "$service" "$key_id" --trust "$DEPLOYMENT/trust.json" \
+  --requirements "$DEPLOYMENT/requirements.json" --check
+
+"$publisher" pack-application artifacts --manifest manifest.json \
+  --keychain "$service" "$key_id" --trust "$DEPLOYMENT/trust.json" \
+  --requirements "$DEPLOYMENT/requirements.json" --output "$BUNDLE"
+```
+
+The check reads the Keychain entry and matches the public key. macOS may
+prompt for Keychain access. Review the release, permissions, sequence and
+manifest digest before choosing **Sign release** and authenticating on the Mac.
+The CLI signs the exact manifest bytes and verifies the resulting envelope,
+artifacts and required build evidence before packaging. Use a new output
+directory. Cancellation leaves the deployment untouched. The operator still
+controls installation, revocation data and the durable rollback floor.
+
 ## Install
 
 Provision a private, operator-owned directory per application, with independently trusted `trust.json`, `requirements.json`, and an admission state. Specify the expected repository, commit, environment, platform, application name, policy identity, authorized signers, revocation window and sequence floor. The application directory and its ancestors are under operator control. Use a trusted Devlish bootstrap containing the install command.

@@ -34,5 +34,8 @@ subtle = { version = "=2.6.1", optional = true }
 default = ["native"]
 native = ["ureq", "calamine", "devlish-llm", "tiny_http", "dep:devlish-audit", "dep:subtle"]
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(devlish_keychain)'] }
+
 [dev-dependencies]
 ring = "=0.17.14"

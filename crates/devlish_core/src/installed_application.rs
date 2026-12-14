@@ -392,18 +392,46 @@ pub(super) fn launch(root: &Path, name: &str, args: Vec<String>) -> Result<()> {
     Err(msg(cmd.exec()))
 }
 
+mod keychain;
+pub(crate) use keychain::keychain_command;
+
+fn visit_artifacts(
+    m: &Manifest,
+    source: &File,
+    mut visit: impl FnMut(&devlish_audit::release::Artifact, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut total = 0;
+    for a in &m.artifacts {
+        if a.id.len() > 128
+            || !a
+                .id
+                .bytes()
+                .all(|x| x.is_ascii_alphanumeric() || b"_-".contains(&x))
+        {
+            return Err("invalid artifact identifier".into());
+        }
+        let data = bytes(source, &a.id, MAX_ARTIFACT_BYTES)?;
+        total += data.len();
+        if total > 256 * 1024 * 1024 || sha256(&data) != a.sha256 {
+            return Err("release contents differ from manifest or exceed size limit".into());
+        }
+        visit(a, &data)?;
+    }
+    Ok(())
+}
+
 /// Assemble public release material only. Authority is evaluated independently
 /// on the destination at installation time.
 pub(super) fn pack(args: &[String]) -> Result<()> {
-    if args.len() != 7
+    let keychain = args.get(3).is_some_and(|flag| flag == "--keychain");
+    if args.len() < 4
         || args[1] != "--manifest"
-        || args[3] != "--signature"
-        || args[5] != "--output"
+        || !(keychain || (args.len() == 7 && args[3] == "--signature" && args[5] == "--output"))
     {
-        return Err("usage: pack-application ARTIFACT_DIRECTORY --manifest FILE --signature FILE --output NEW_DIRECTORY".into());
+        return Err("usage: pack-application ARTIFACT_DIRECTORY --manifest FILE (--signature FILE | --keychain SERVICE KEY_ID --trust FILE --requirements FILE) --output NEW_DIRECTORY".into());
     }
     let manifest = devlish_audit::read_bounded(Path::new(&args[2]), MAX_METADATA_BYTES)?;
-    let signature = devlish_audit::read_bounded(Path::new(&args[4]), MAX_METADATA_BYTES)?;
+
     let m: Manifest = serde_json::from_slice(&manifest).map_err(msg)?;
     if m.format != "devlish-release-manifest"
         || m.format_version != 1
@@ -413,7 +441,20 @@ pub(super) fn pack(args: &[String]) -> Result<()> {
         return Err("unsupported package manifest".into());
     }
     let source = open_dir(Path::new(&args[0]))?;
-    let output = Path::new(&args[6]);
+    if keychain {
+        return keychain::package(args, &manifest, &m, &source);
+    }
+    let signature = devlish_audit::read_bounded(Path::new(&args[4]), MAX_METADATA_BYTES)?;
+    write_package(Path::new(&args[6]), &source, &m, &manifest, &signature)
+}
+
+fn write_package(
+    output: &Path,
+    source: &File,
+    m: &Manifest,
+    manifest: &[u8],
+    signature: &[u8],
+) -> Result<()> {
     // create_new directory semantics ensure cleanup only touches our own output.
     fs::DirBuilder::new()
         .mode(0o700)
@@ -422,23 +463,7 @@ pub(super) fn pack(args: &[String]) -> Result<()> {
     let result = (|| {
         let assets = output.join("artifacts");
         mkdir(&assets)?;
-        let mut total = 0;
-        for a in m.artifacts {
-            if a.id.len() > 128
-                || !a
-                    .id
-                    .bytes()
-                    .all(|x| x.is_ascii_alphanumeric() || b"_-".contains(&x))
-            {
-                return Err("invalid artifact identifier".into());
-            }
-            let data = bytes(&source, &a.id, MAX_ARTIFACT_BYTES)?;
-            total += data.len();
-            if total > 256 * 1024 * 1024 || sha256(&data) != a.sha256 {
-                return Err("release contents differ from manifest or exceed size limit".into());
-            }
-            save(&assets.join(&a.id), &data, 0o400)?;
-        }
+        visit_artifacts(m, source, |a, data| save(&assets.join(&a.id), data, 0o400))?;
         save(&output.join("manifest.json"), &manifest, 0o400)?;
         save(&output.join("signature.json"), &signature, 0o400)?;
         sync_dir(&assets)?;

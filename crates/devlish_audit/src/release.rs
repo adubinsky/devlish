@@ -127,19 +127,36 @@ pub(crate) fn digest(value: &str) -> Result<(), String> {
     }
     Ok(())
 }
-/// Authenticate before requesting artifact bytes. The caller supplies a bounded
-/// snapshot resolver; manifest IDs are identifiers, never filesystem paths.
-pub fn verify_release(
+/// Check publisher inputs before asking for authorization. This yields no
+/// verification receipt and cannot be used to admit a release.
+pub fn check_signing_request(
     bytes: &[u8],
-    signature: &[u8],
-    trust: &[u8],
     requirements: &[u8],
-    mut resolve: impl FnMut(&str) -> Result<Vec<u8>, String>,
-) -> Result<ReleaseVerification, String> {
+    trust: &[u8],
+    signer: &str,
+) -> Result<[u8; 32], String> {
+    let roots = crate::parse_trust(trust)?;
+    let key = roots
+        .keys
+        .iter()
+        .find(|key| key.id == signer)
+        .ok_or("signer is not trusted")?;
+    if key.revoked || !key.purposes.contains(&Purpose::ReleaseManifest) {
+        return Err("signer is revoked or not authorized for this purpose".into());
+    }
+    validate_candidate(bytes, requirements, signer)?;
+    crate::decode(&key.public_key_hex)
+}
+
+fn validate_candidate(
+    bytes: &[u8],
+    requirements: &[u8],
+    signer: &str,
+) -> Result<(Manifest, Requirements, BTreeSet<Role>), String> {
     if bytes.len() as u64 > MAX_METADATA_BYTES || requirements.len() as u64 > MAX_METADATA_BYTES {
         return Err("release metadata exceeds size limit".into());
     }
-    let signed = verify(bytes, signature, trust, Purpose::ReleaseManifest)?;
+    let manifest_digest = sha256(bytes);
     let m: Manifest =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid manifest: {e}"))?;
     let r: Requirements = serde_json::from_slice(requirements)
@@ -176,7 +193,7 @@ pub fn verify_release(
             .collect::<BTreeSet<_>>()
             .len()
             != r.authorized_release_keys.len()
-        || !r.authorized_release_keys.contains(&signed.signer_key_id)
+        || !r.authorized_release_keys.iter().any(|id| id == signer)
     {
         return Err("signer is not an authorized release authority".into());
     }
@@ -191,7 +208,7 @@ pub fn verify_release(
     for revoked in &r.revoked_manifest_sha256 {
         digest(revoked)?;
     }
-    if r.revoked_manifest_sha256.contains(&signed.artifact_sha256) {
+    if r.revoked_manifest_sha256.contains(&manifest_digest) {
         return Err("release manifest is revoked".into());
     }
     if let Some(build) = &r.build_requirements {
@@ -230,6 +247,23 @@ pub fn verify_release(
     if r.require_audit_verifier && !roles.contains(&Role::AuditVerifier) {
         return Err("operator requirements demand an audit-verifier artifact".into());
     }
+    Ok((m, r, roles))
+}
+
+/// Authenticate before requesting artifact bytes. The caller supplies a bounded
+/// snapshot resolver; manifest IDs are identifiers, never filesystem paths.
+pub fn verify_release(
+    bytes: &[u8],
+    signature: &[u8],
+    trust: &[u8],
+    requirements: &[u8],
+    mut resolve: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<ReleaseVerification, String> {
+    if bytes.len() as u64 > MAX_METADATA_BYTES || requirements.len() as u64 > MAX_METADATA_BYTES {
+        return Err("release metadata exceeds size limit".into());
+    }
+    let signed = verify(bytes, signature, trust, Purpose::ReleaseManifest)?;
+    let (m, r, roles) = validate_candidate(bytes, requirements, &signed.signer_key_id)?;
     let mut verified_artifacts = Vec::new();
     let mut verified_permissions = Vec::new();
     let mut build_bundles = Vec::new();

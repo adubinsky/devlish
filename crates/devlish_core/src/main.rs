@@ -117,6 +117,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
 
     match args[0].as_str() {
         #[cfg(unix)]
+        "keychain" => installed_application::keychain_command(&args[1..]),
+        #[cfg(unix)]
         "pack-application" => installed_application::pack(&args[1..]),
         #[cfg(unix)]
         "install-application" => installed_application::install(&args[1..]),
@@ -1349,6 +1351,8 @@ devlish-core run examples/sample.dvl
 
 - `devlish-core compile <file>` - Compile to bytecode
 - `devlish-core run <file>` - Run a Devlish script
+- `devlish-core keychain enroll SERVICE KEY_ID` - Enroll a macOS publisher key (make macos-publisher)
+- `devlish-core pack-application ARTIFACTS --manifest FILE --keychain SERVICE KEY_ID --trust FILE --requirements FILE (--check | --output DIR)` - Check or sign a release on macOS
 - `devlish-core install-application BUNDLE --deployment PRIVATE_DIR [--update]` - Install a signed application on a supported Unix host
 - `devlish-core validate <file>` - Validate syntax
 - `devlish-core disassemble <file>` - Inspect bytecode

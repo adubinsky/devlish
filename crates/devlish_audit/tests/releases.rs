@@ -1792,3 +1792,32 @@ fn anchored_terminal_capture_is_a_claim_not_execution_or_disclosure_authority() 
         assert!(selection.verify_launch_reservation(&malformed, &sha256(&malformed)).is_err());
     }
 }
+
+#[test]
+fn publisher_preflight_requires_current_scope_and_trusted_release_key() {
+    use devlish_audit::release::check_signing_request;
+    let check = |f: &Fixture| {
+        check_signing_request(
+            &bytes(&f.manifest),
+            &bytes(&f.requirements),
+            &bytes(&f.trust),
+            "release",
+        )
+    };
+    let mut f = Fixture::new();
+    assert_eq!(check(&f).unwrap().as_slice(), f.key.public_key().as_ref());
+    f.trust["keys"][0]["revoked"] = json!(true);
+    assert!(check(&f).unwrap_err().contains("revoked"));
+    f.trust["keys"][0]["revoked"] = json!(false);
+    f.trust["keys"][0]["purposes"] = json!(["audit-receipt"]);
+    assert!(check(&f).is_err());
+    let mut f = Fixture::new();
+    f.requirements["minimum_sequence"] = json!(3);
+    assert!(check(&f).unwrap_err().contains("rollback"));
+    f.requirements["minimum_sequence"] = json!(2);
+    f.requirements["workflow"] = json!("different");
+    assert!(check(&f).unwrap_err().contains("scope"));
+    let mut f = Fixture::new();
+    f.requirements["revoked_manifest_sha256"] = json!([sha256(&bytes(&f.manifest))]);
+    assert!(check(&f).unwrap_err().contains("revoked"));
+}
