@@ -13,7 +13,7 @@ Polaris skill `check-document-completeness`, revision 1, is stored under `skills
 - [Convention 1](WORKFLOW_APPLICATION_CONTRACT.md) uses the skill ID as the workflow directory and workflow.toml ID. The catalog contains app.dvl. A mapping must declare its entry and schema paths explicitly. The catalog directory alone lacks the convention metadata that the static checker requires.
 - Treat the program as source for the compiled program role. Keep operator policy and limits authoritative. The catalog policy may only narrow the operator policy. The limits file cannot authorize a higher effect budget.
 - [Signed packaging](SIGNED_APPLICATION_PACKAGING.md) binds the compiled program, policy, runtime, permissions, tool catalog, containment and build inputs through a separately authorized release manifest. A catalog fingerprint identifies a revision and gives no permission to dispatch it.
-- Bind the input schemas for requirements.json and inventory.json and output schemas for summary.json and report.html to the contract. Keep individual fixture contents outside program identity. The existing checker inspects schema structure only. The [input](skill-contract/input.schema.json) and [output](skill-contract/output.schema.json) schemas describe objects keyed by file name under /workspace. The host must enforce the file allowlist separately.
+- Bind the input schemas for requirements.json and inventory.json and output schemas for summary.json and report.html to the contract. Keep individual fixture contents outside program identity. The ordinary application check inspects schema structure. The skill check below also validates the supplied payloads. The [input](skill-contract/input.schema.json) and [output](skill-contract/output.schema.json) schemas describe objects keyed by file name under /workspace. The host must enforce the file allowlist separately.
 
 ## Compatibility and review
 
@@ -26,4 +26,23 @@ Keep the example beside its schemas. Only the workflow section maps to workflow.
 | Changed schema, file access or workflow declaration | Review compatibility and bind the revised contract. Increment the contract version for incompatible changes. |
 | Changed operator policy or limits | Recheck authorization and budget bindings even if the program is unchanged. |
 
-The schemas describe synthetic, pre-extracted evidence. Unknown structure on a conditional rule can produce a null required flag only with not-reviewed status. An applicable requirement with unknown evidence keeps required set to true and status set to not-reviewed. Require unique rule IDs and check cross-file target membership separately. The existing static checker cannot enforce those relationships or validate payloads. A schema check alone does not authorize a run.
+The schemas describe synthetic, pre-extracted evidence. Unknown structure on a conditional rule can produce a null required flag only with not-reviewed status. An applicable requirement with unknown evidence keeps required set to true and status set to not-reviewed. The skill check rejects duplicate rule IDs and checks that every inventory target belongs to the declared portfolio or sites. A schema check alone does not authorize a run.
+
+## Reproduce the static review
+
+Run from the Devlish checkout. The source directory must contain the four unmodified catalog files from the commit above. The three synthetic examples under `tests/fixtures/completeness` preserve the inputs and retained outputs from DEVL-273. No user code is dispatched.
+
+```sh
+cargo build --locked --manifest-path crates/devlish_core/Cargo.toml
+sample=crates/devlish_core/tests/fixtures/completeness/changed
+crates/devlish_core/target/debug/devlish-core check \
+  --skill-contract docs/skill-contract \
+  --source ../polaris/skills/check-document-completeness \
+  --inputs "$sample" --outputs "$sample"
+```
+
+Repeat with `baseline` and `known-structure`. Each check prints the same program, contract and revision fingerprints. The program covers entry bytes and the dependency list. The contract covers the workflow, workspace declarations and both schemas. The revision combines both with the pinned catalog, source commit, policy, limits and operator references. The catalog fingerprint covers the serialized Polaris record. The file digest separately checks the exact bytes of skill.json.
+
+The checker supports this reviewed revision only. Its reference mapping and schemas ship with the checker. A different revision needs review before updating these references. Omit `--source` to check declarations without claiming source verification. Omit `--outputs` to check proposed inputs alone. The JSON result distinguishes each check performed. The checker reads only named files, never resolves remote schemas, never writes reports and never creates a release.
+
+The summary must preserve the rule and target order, applicability, citations and original evidence records. The report comparison parses table markup without rendering it and checks row values and evidence citations. It does not sanitize HTML for publication. A failed check exits with a field or file diagnostic. For example, an unsupported review state identifies `/inventory.json/evidence/0/review_state`.

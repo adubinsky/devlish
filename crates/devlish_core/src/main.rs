@@ -155,6 +155,30 @@ fn run(args: Vec<String>) -> Result<(), String> {
         #[cfg(not(feature = "native"))]
         "serve-verified" => Err("verified service requires the native feature".into()),
         "disassemble" => run_disassemble(args),
+        "check" if args.get(1).map(String::as_str) == Some("--skill-contract") => {
+            let usage = "Usage: devlish check --skill-contract DIR [--source DIR] [--inputs DIR [--outputs DIR]]";
+            let root = args.get(2).ok_or(usage)?;
+            let (mut source, mut inputs, mut outputs) = (None, None, None);
+            for pair in args[3..].chunks(2) {
+                let slot = match pair[0].as_str() {
+                    "--source" => &mut source,
+                    "--inputs" => &mut inputs,
+                    "--outputs" => &mut outputs,
+                    _ => return Err(usage.into()),
+                };
+                if slot.replace(Path::new(pair.get(1).ok_or(usage)?)).is_some() {
+                    return Err(usage.into());
+                }
+            }
+            let checked = devlish_core::application_check::completeness::check(
+                Path::new(root),
+                source,
+                inputs,
+                outputs,
+            )?;
+            println!("{checked}");
+            Ok(())
+        }
         "check" => {
             let root = match &args[1..] {
                 [] => ".",
@@ -198,6 +222,7 @@ fn print_help() {
 
 Usage:
   devlish                      Open the interactive model prompt
+  devlish check --skill-contract DIR [--source DIR] [--inputs DIR [--outputs DIR]]
   devlish check [directory]     Check a convention-v1 application without executing it
   devlish --run FILE            Execute a Devlish workflow (-r)
   devlish --server              Start the long-lived HTTP service (-s)

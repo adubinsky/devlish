@@ -1,0 +1,119 @@
+{
+  "matrix": [
+    {
+      "doc_type": "agreement",
+      "evidence": [],
+      "required": true,
+      "requirement_id": "R1",
+      "requirement_ref": "operator-checklist:R1",
+      "scope": "portfolio",
+      "status": "missing",
+      "target_id": "P2"
+    },
+    {
+      "doc_type": "engineering",
+      "evidence": [],
+      "required": false,
+      "requirement_id": "R2",
+      "requirement_ref": "operator-checklist:R2",
+      "scope": "site",
+      "status": "not-applicable",
+      "target_id": "West"
+    },
+    {
+      "doc_type": "engineering",
+      "evidence": [],
+      "required": false,
+      "requirement_id": "R2",
+      "requirement_ref": "operator-checklist:R2",
+      "scope": "site",
+      "status": "not-applicable",
+      "target_id": "East"
+    },
+    {
+      "doc_type": "site-rights",
+      "evidence": [],
+      "required": null,
+      "requirement_id": "R3",
+      "requirement_ref": "operator-checklist:R3",
+      "scope": "site",
+      "status": "not-reviewed",
+      "target_id": "West"
+    },
+    {
+      "doc_type": "site-rights",
+      "evidence": [],
+      "required": null,
+      "requirement_id": "R3",
+      "requirement_ref": "operator-checklist:R3",
+      "scope": "site",
+      "status": "not-reviewed",
+      "target_id": "East"
+    },
+    {
+      "doc_type": "transfer-election",
+      "evidence": [],
+      "required": null,
+      "requirement_id": "R4",
+      "requirement_ref": "operator-checklist:R4",
+      "scope": "portfolio",
+      "status": "not-reviewed",
+      "target_id": "P2"
+    },
+    {
+      "doc_type": "commissioning",
+      "evidence": [
+        {
+          "doc_type": "commissioning",
+          "review_state": "complete",
+          "source_ref": "new:1",
+          "target_id": "West",
+          "title": "Commissioning <final>"
+        },
+        {
+          "doc_type": "commissioning",
+          "review_state": "partial",
+          "source_ref": "new:2",
+          "target_id": "West",
+          "title": "Earlier & partial"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R5",
+      "requirement_ref": "operator-checklist:R5",
+      "scope": "site",
+      "status": "present",
+      "target_id": "West"
+    },
+    {
+      "doc_type": "commissioning",
+      "evidence": [],
+      "required": true,
+      "requirement_id": "R5",
+      "requirement_ref": "operator-checklist:R5",
+      "scope": "site",
+      "status": "not-reviewed",
+      "target_id": "East"
+    },
+    {
+      "doc_type": "insurance",
+      "evidence": [
+        {
+          "doc_type": "insurance",
+          "review_state": "unknown",
+          "source_ref": "new:3",
+          "target_id": "P2",
+          "title": "Pending review"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R6",
+      "requirement_ref": "operator-checklist:R6",
+      "scope": "portfolio",
+      "status": "not-reviewed",
+      "target_id": "P2"
+    }
+  ],
+  "stage": "closing",
+  "structure": "unknown"
+}

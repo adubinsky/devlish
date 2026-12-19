@@ -3,7 +3,8 @@
   "catalog": {
     "id": "check-document-completeness",
     "revision": 1,
-    "fingerprint_sha256": "0e8a8ff1c2667f4b020067ab602007102f7ea8470d274234402fa72aa0f4422d"
+    "fingerprint_sha256": "0e8a8ff1c2667f4b020067ab602007102f7ea8470d274234402fa72aa0f4422d",
+    "file_sha256": "1e59e4f55382b2e148bd5bfe77c9215668c53ec3e1dee196da94eb24c4691208"
   },
   "source": {
     "repository": "adubinsky/polaris",

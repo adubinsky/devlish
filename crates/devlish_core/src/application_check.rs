@@ -1,4 +1,5 @@
 //! Static checks for the convention-v1 application layout. No VM is constructed.
+pub mod completeness;
 use super::{compile_source_with_root, parse_source, CompileOptions, Expression, StatementKind};
 use serde::Deserialize;
 use serde_json::Value;
