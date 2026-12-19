@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "requirements.json": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": [
+            "diligence",
+            "closing"
+          ]
+        },
+        "structure": {
+          "type": "string",
+          "enum": [
+            "asset-sale",
+            "credit-transfer",
+            "unknown"
+          ]
+        },
+        "portfolio_id": {
+          "type": "string"
+        },
+        "site_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "requirement_id": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "portfolio",
+                  "site"
+                ]
+              },
+              "doc_type": {
+                "type": "string"
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "diligence",
+                  "closing"
+                ]
+              },
+              "structure": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "asset-sale",
+                  "credit-transfer"
+                ]
+              },
+              "source_ref": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "requirement_id",
+              "scope",
+              "doc_type",
+              "stage",
+              "structure",
+              "source_ref"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "stage",
+        "structure",
+        "portfolio_id",
+        "site_ids",
+        "rules"
+      ],
+      "additionalProperties": false
+    },
+    "inventory.json": {
+      "type": "object",
+      "properties": {
+        "reviewed_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target_id": {
+                "type": "string"
+              },
+              "doc_type": {
+                "type": "string"
+              },
+              "review_state": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial",
+                  "unknown"
+                ]
+              },
+              "source_ref": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target_id",
+              "doc_type",
+              "review_state",
+              "source_ref",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "reviewed_targets",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "requirements.json",
+    "inventory.json"
+  ],
+  "additionalProperties": false
+}

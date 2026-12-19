@@ -272,3 +272,87 @@ fn confines_discovery_references_and_recursive_compiler_reads() {
     symlink(&f.0, f.root().join("workflows/escape")).unwrap();
     f.invalid("outside the application");
 }
+
+// Keep the example contract in the same static check path as an application.
+// Reuse the existing effect fixture as an inert entry. No skill code is run.
+#[test]
+fn completeness_mapping_checks_both_schema_files_without_dispatch() {
+    use serde_json::Value;
+    let mapping: Value = serde_json::from_str(include_str!(
+        "../../../docs/skill-contract/check-document-completeness.json"
+    ))
+    .unwrap();
+    let workflow = &mapping["application"]["workflow"];
+    let id = workflow["id"].as_str().unwrap();
+    assert_eq!(id, "check-document-completeness");
+    assert_eq!(mapping["catalog"]["id"], id);
+    assert_eq!(mapping["application"]["convention"], "1");
+    assert_eq!(mapping["contract_version"], 1);
+    assert_eq!(
+        mapping["release"].get("manifest_sha256"),
+        Some(&Value::Null)
+    );
+    let f = Fixture::new();
+    let feature = format!("workflows/{id}");
+    // Leave the existing routed fixture in place. The skill is unexposed.
+    let mut manifest = String::new();
+    for key in ["id", "entry", "policy", "input_schema", "output_schema"] {
+        let value = workflow[key].as_str().unwrap();
+        assert_eq!(Path::new(value).file_name().unwrap(), value);
+        manifest.push_str(&format!("{key} = '{value}'\n"));
+    }
+    f.write(&format!("{feature}/workflow.toml"), &manifest);
+    for key in ["entry", "policy"] {
+        let name = workflow[key].as_str().unwrap();
+        let digest = mapping["source"]["files_sha256"][name].as_str().unwrap();
+        assert!(
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid digest for {name}"
+        );
+        fs::copy(
+            f.root().join("workflows/sample/main.dvl"),
+            f.root().join(&feature).join(name),
+        )
+        .unwrap();
+    }
+    for (direction, access, source) in [
+        (
+            "input_schema",
+            "read",
+            include_str!("../../../docs/skill-contract/input.schema.json"),
+        ),
+        (
+            "output_schema",
+            "write",
+            include_str!("../../../docs/skill-contract/output.schema.json"),
+        ),
+    ] {
+        let schema: Value = serde_json::from_str(source).unwrap();
+        let files = &mapping["workspace"][access];
+        let required = schema["required"].as_array().unwrap();
+        assert_eq!(required.len(), files.as_array().unwrap().len());
+        assert_eq!(schema["additionalProperties"], false);
+        let properties = schema["properties"].as_object().unwrap();
+        assert_eq!(properties.len(), files.as_array().unwrap().len());
+        for file in files.as_array().unwrap() {
+            assert!(required.contains(file));
+            assert!(properties.contains_key(file.as_str().unwrap()));
+        }
+        f.write(
+            &format!("{feature}/{}", workflow[direction].as_str().unwrap()),
+            source,
+        );
+    }
+    let result = f.check(&[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!f.root().join("effect.txt").exists());
+    f.write(
+        &format!("{feature}/input.schema.json"),
+        r#"{"properties":{"inventory.json":{"type":"invalid"}}}"#,
+    );
+    f.invalid("properties.inventory.json");
+}

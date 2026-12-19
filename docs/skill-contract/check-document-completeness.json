@@ -1,0 +1,54 @@
+{
+  "contract_version": 1,
+  "catalog": {
+    "id": "check-document-completeness",
+    "revision": 1,
+    "fingerprint_sha256": "0e8a8ff1c2667f4b020067ab602007102f7ea8470d274234402fa72aa0f4422d"
+  },
+  "source": {
+    "repository": "adubinsky/polaris",
+    "commit": "a30aef938c502da6f77ed6135146ccac9b7789df",
+    "directory": "skills/check-document-completeness/",
+    "files_sha256": {
+      "app.dvl": "76d8a7aaf1cba729df13e3d7122d0fa873d7a8dacc50ce6173b90a0e679f3166",
+      "policy.dvl": "ab53df43fb8f37c50be434a3ea8a5742619d860239b51a46aed19ce16c46b3da",
+      "limits.json": "eae424a62c02ddee32f9db23cb24257d7c70612a1e4e0b38b498e74589864892"
+    },
+    "dependencies": []
+  },
+  "application": {
+    "convention": "1",
+    "workflow": {
+      "id": "check-document-completeness",
+      "entry": "app.dvl",
+      "policy": "policy.dvl",
+      "input_schema": "input.schema.json",
+      "output_schema": "output.schema.json"
+    }
+  },
+  "operator": {
+    "policy": "policies/application.dvl",
+    "limits": "policies/limits.json"
+  },
+  "workspace": {
+    "read": [
+      "requirements.json",
+      "inventory.json"
+    ],
+    "write": [
+      "summary.json",
+      "report.html"
+    ]
+  },
+  "release": {
+    "manifest_sha256": null,
+    "required_artifact_ids": [
+      "runtime",
+      "program",
+      "policy",
+      "permissions",
+      "tool-catalog",
+      "containment"
+    ]
+  }
+}
