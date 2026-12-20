@@ -345,6 +345,18 @@ fn check_report(summary: &Value, report: &str) -> Result<()> {
         if lists.len() != 1 || lists[0].value().name() != "ul" {
             return Err(format!("{path}/evidence: expected a list"));
         }
+        // Element iteration omits text nodes beside the list or its entries.
+        for parent in [cells[4], lists[0]] {
+            if parent.children().any(|node| {
+                node.value()
+                    .as_text()
+                    .is_some_and(|text| !text.trim().is_empty())
+            }) {
+                return Err(format!(
+                    "{path}/evidence: unexpected text outside citations"
+                ));
+            }
+        }
         let entries: Vec<_> = lists[0].child_elements().collect();
         let evidence = row["evidence"].as_array().unwrap();
         if entries.len() != evidence.len() {
@@ -463,6 +475,20 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_rejects_extra_evidence_text() {
+        let summary = json!({"matrix": [{
+            "requirement_id":"R", "target_id":"T", "status":"missing", "requirement_ref":"ref",
+            "evidence":[{"title":"A", "source_ref":"B"}]
+        }]});
+        let report = "<table><tr><td>R</td><td>T</td><td>missing</td><td>ref</td><td> <ul> <li>A — B</li> </ul> </td></tr></table>";
+        check_report(&summary, report).unwrap();
+        for marker in ["<ul>", "<li>", "</li>", "</ul>"] {
+            let changed = report.replace(marker, &format!("{marker}contradiction"));
+            assert!(check_report(&summary, &changed).is_err());
+        }
+    }
     #[test]
     fn program_contract_and_policy_changes_invalidate_their_bindings() {
         let m: Value = serde_json::from_str(EXPECTED).unwrap();
