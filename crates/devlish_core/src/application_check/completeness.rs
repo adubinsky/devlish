@@ -156,6 +156,38 @@ fn unique<'a>(ids: &mut HashSet<&'a str>, id: &'a str, path: &str) -> Result<()>
     Ok(())
 }
 
+/// Decode the original envelope before any lossy JSON conversion. The caller
+/// supplies trusted limits and must also cap the transport before buffering.
+/// Only the two canonical JSON byte sequences are suitable for staging.
+pub fn decode_workspace_inputs(
+    raw: &[u8],
+    max_total: usize,
+    max_file: usize,
+) -> Result<[Vec<u8>; 2]> {
+    if raw.len() > max_total {
+        return Err("input envelope exceeds byte limit".into());
+    }
+    let Unique(values) = serde_json::from_slice(raw)
+        .map_err(|_| "invalid input JSON or duplicate field".to_owned())?;
+    let schema = serde_json::from_str(INPUT).map_err(|_| "invalid embedded input schema")?;
+    validate(&schema, &values)?;
+    let req = &values["requirements.json"];
+    let inv = &values["inventory.json"];
+    check_inputs(req, inv)?;
+    let encode = |value: &Value| -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(value).map_err(|_| "invalid workspace input")?;
+        if bytes.len() > max_file {
+            return Err("workspace input exceeds file limit".into());
+        }
+        Ok(bytes)
+    };
+    let files = [encode(req)?, encode(inv)?];
+    if files[0].len().saturating_add(files[1].len()) > max_total {
+        return Err("staged inputs exceed total byte limit".into());
+    }
+    Ok(files)
+}
+
 // All indexed fields below have already passed the pinned JSON Schema.
 fn check_inputs(req: &Value, inv: &Value) -> Result<()> {
     let mut targets = HashSet::new();
@@ -475,6 +507,32 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_inputs_are_bounded_and_contract_checked_before_staging() {
+        let input = json!({
+            "requirements.json": {"stage":"closing","structure":"unknown",
+                "portfolio_id":"p","site_ids":[],"rules":[]},
+            "inventory.json":{"reviewed_targets":["p"],"evidence":[]}
+        });
+        let raw = input.to_string();
+        let file_limit = input["requirements.json"].to_string().len();
+        let files = decode_workspace_inputs(raw.as_bytes(), raw.len(), file_limit).unwrap();
+        for (bytes, key) in files.iter().zip(["requirements.json", "inventory.json"]) {
+            assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), input[key]);
+        }
+        assert!(decode_workspace_inputs(raw.as_bytes(), raw.len() - 1, file_limit).is_err());
+        assert!(decode_workspace_inputs(raw.as_bytes(), raw.len(), file_limit - 1).is_err());
+        for bad in [
+            raw.replace("inventory.json", "../inventory.json"),
+            raw.replace(r#""stage":"#, r#""stage":"closing","stage":"#),
+            raw.replace(r#"["p"]"#, r#"["unknown"]"#),
+            raw.replacen('{', r#"{"path":"/tmp/other","#, 1),
+            "{}".to_string(),
+        ] {
+            assert!(decode_workspace_inputs(bad.as_bytes(), 4096, 4096).is_err());
+        }
+    }
 
     #[test]
     fn report_rejects_extra_evidence_text() {
