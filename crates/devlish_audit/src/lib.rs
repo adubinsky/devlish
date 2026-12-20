@@ -62,6 +62,8 @@ struct TrustedKey {
     public_key_hex: String,
     purposes: Vec<Purpose>,
     revoked: bool,
+    #[serde(default)]
+    routine: Option<release::RoutineScope>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +161,13 @@ fn parse_trust(trust: &[u8]) -> Result<Trust, String> {
     let mut public_keys = BTreeSet::new();
     for key in &roots.keys {
         let decoded = decode::<32>(&key.public_key_hex)?;
+        if let Some(scope) = &key.routine {
+            if key.id != scope.key_id()? || key.purposes != [Purpose::ReleaseManifest] {
+                return Err("invalid routine publisher identity or purpose".into());
+            }
+        } else if key.id.starts_with("routine-v1-") {
+            return Err("missing routine publisher scope".into());
+        }
         if key.id.is_empty()
             || !ids.insert(&key.id)
             || !public_keys.insert(decoded)
@@ -202,6 +211,10 @@ pub fn verify(
         .ok_or("signer is not trusted")?;
     if key.revoked || !key.purposes.contains(&purpose) {
         return Err("signer is revoked or not authorized for this purpose".into());
+    }
+    if let Some(scope) = &key.routine {
+        scope
+            .check(&serde_json::from_slice(bytes).map_err(|e| format!("invalid manifest: {e}"))?)?;
     }
     let public_key = decode::<32>(&key.public_key_hex)?;
     let signature_bytes = decode::<64>(&envelope.signature_hex)?;

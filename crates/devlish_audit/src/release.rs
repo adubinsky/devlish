@@ -144,7 +144,11 @@ pub fn check_signing_request(
     if key.revoked || !key.purposes.contains(&Purpose::ReleaseManifest) {
         return Err("signer is revoked or not authorized for this purpose".into());
     }
-    validate_candidate(bytes, requirements, signer)?;
+    let (m, r, _) = validate_candidate(bytes, requirements, signer)?;
+    if let Some(scope) = &key.routine {
+        scope.check(&m)?;
+        scope.check_authority(&roots, &r)?;
+    }
     crate::decode(&key.public_key_hex)
 }
 
@@ -264,6 +268,10 @@ pub fn verify_release(
     }
     let signed = verify(bytes, signature, trust, Purpose::ReleaseManifest)?;
     let (m, r, roles) = validate_candidate(bytes, requirements, &signed.signer_key_id)?;
+    if signed.signer_key_id.starts_with("routine-v1-") {
+        let roots = crate::parse_trust(trust)?;
+        routine_scope(trust, &signed.signer_key_id)?.check_authority(&roots, &r)?;
+    }
     let mut verified_artifacts = Vec::new();
     let mut verified_permissions = Vec::new();
     let mut build_bundles = Vec::new();
@@ -338,4 +346,137 @@ pub fn verify_release(
         policy_enforcement_verified: false,
         explanation: "Release signature, operator requirements, and supplied artifact snapshots agree at the supplied evaluation time. Builder statements are authenticated only when explicitly required; authenticated claims do not prove actual build execution, complete source discovery or reproducibility. Requirements, clock, revocation freshness and rollback floor require independent protection. This does not advance a persistent rollback floor or prove that these bytes executed or enforced policy.",
     })
+}
+
+/// Operator-owned delegation. The account name commits to every constraint.
+/// Older verifiers reject the new trust field instead of accepting a broad key.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoutineScope {
+    pub authority: String,
+    pub authority_sha256: String,
+    pub baseline: String,
+    pub publisher: String,
+    pub controls: String,
+    pub after_sequence: u64,
+    pub expires: u64,
+}
+
+pub fn routine_scope(trust: &[u8], id: &str) -> Result<RoutineScope, String> {
+    crate::parse_trust(trust)?
+        .keys
+        .into_iter()
+        .find(|key| key.id == id)
+        .and_then(|key| key.routine)
+        .ok_or_else(|| "missing routine publisher scope".into())
+}
+
+/// Select exactly one active grant. Never fall back to the operator key.
+pub fn select_routine(
+    manifest: &[u8],
+    requirements: &[u8],
+    trust: &[u8],
+    publisher: &str,
+) -> Result<String, String> {
+    let roots = crate::parse_trust(trust)?;
+    let mut selected = None;
+    for key in &roots.keys {
+        if key.revoked {
+            continue;
+        }
+        if let Some(scope) = &key.routine {
+            if scope.publisher == publisher
+                && check_signing_request(manifest, requirements, trust, &key.id).is_ok()
+            {
+                if selected.replace(key.id.clone()).is_some() {
+                    return Err("multiple routine grants match; specify a key ID".into());
+                }
+            }
+        }
+    }
+    selected.ok_or_else(|| {
+        "no active routine grant matches this release and publisher; operator review required"
+            .into()
+    })
+}
+
+impl RoutineScope {
+    pub fn key_id(&self) -> Result<String, String> {
+        for hash in [
+            &self.authority_sha256,
+            &self.baseline,
+            &self.publisher,
+            &self.controls,
+        ] {
+            digest(hash)?;
+        }
+        if self.authority.is_empty()
+            || self.authority.starts_with("routine-v1-")
+            || self.after_sequence == 0
+            || self.expires == 0
+        {
+            return Err("invalid routine authority or limits".into());
+        }
+        Ok(format!(
+            "routine-v1-{}",
+            sha256(&serde_json::to_vec(self).map_err(|e| e.to_string())?)
+        ))
+    }
+
+    pub fn controls(m: &Manifest) -> Result<String, String> {
+        // Only the governed program and its source and build evidence may vary.
+        // Retain the inventory, including the role of every artifact.
+        let mut inventory: Vec<_> = m
+            .artifacts
+            .iter()
+            .map(|a| {
+                let pin = match a.role {
+                    Role::Program | Role::SourceClosure | Role::BuildAttestation => None,
+                    _ => Some(&a.sha256),
+                };
+                (&a.id, a.role, pin)
+            })
+            .collect();
+        inventory.sort();
+        let data = serde_json::to_vec(&(
+            "devlish-routine-v1",
+            &m.format,
+            m.format_version,
+            &m.workflow,
+            &m.environment,
+            &m.target,
+            &m.repository,
+            &m.policy_id,
+            &m.policy_version,
+            inventory,
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(sha256(&data))
+    }
+
+    pub(crate) fn check(&self, m: &Manifest) -> Result<(), String> {
+        if m.sequence <= self.after_sequence
+            || m.valid_until > self.expires
+            || Self::controls(m)? != self.controls
+        {
+            return Err("outside routine publication scope; require operator review".into());
+        }
+        Ok(())
+    }
+    fn check_authority(&self, roots: &crate::Trust, r: &Requirements) -> Result<(), String> {
+        if !roots.keys.iter().any(|k| {
+            k.id == self.authority
+                && !k.revoked
+                && k.routine.is_none()
+                && crate::decode::<32>(&k.public_key_hex)
+                    .is_ok_and(|pk| sha256(&pk) == self.authority_sha256)
+                && k.purposes.contains(&crate::Purpose::ReleaseManifest)
+        }) || !r.authorized_release_keys.contains(&self.authority)
+            || r.revoked_manifest_sha256.contains(&self.baseline)
+            || r.evaluated_at >= self.expires
+        {
+            return Err("routine authority expired, revoked or unavailable".into());
+        }
+        Ok(())
+    }
 }

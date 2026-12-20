@@ -53,7 +53,7 @@ impl Fixture {
     fn signature(&self) -> Vec<u8> {
         bytes(
             &json!({"format":"devlish-detached-signature","format_version":1,"algorithm":"ed25519",
-            "key_id":"release","purpose":"release-manifest",
+            "key_id":self.trust["keys"][0]["id"],"purpose":"release-manifest",
             "signature_hex":hex(self.key.sign(&signing_message(Purpose::ReleaseManifest, &bytes(&self.manifest))).as_ref())}),
         )
     }
@@ -1820,4 +1820,175 @@ fn publisher_preflight_requires_current_scope_and_trusted_release_key() {
     let mut f = Fixture::new();
     f.requirements["revoked_manifest_sha256"] = json!([sha256(&bytes(&f.manifest))]);
     assert!(check(&f).unwrap_err().contains("revoked"));
+}
+
+fn routine() -> Fixture {
+    use devlish_audit::release::RoutineScope;
+    let mut f = Fixture::new();
+    f.manifest["artifacts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"program","role":"program","sha256":sha256(b"program")}));
+    let mut operator = Fixture::new();
+    let scope = RoutineScope {
+        authority_sha256: sha256(operator.key.public_key().as_ref()),
+        authority: "operator".into(),
+        baseline: sha256(b"installed"),
+        publisher: sha256(b"publisher"),
+        controls: RoutineScope::controls(&serde_json::from_value(f.manifest.clone()).unwrap())
+            .unwrap(),
+        after_sequence: 1,
+        expires: 200,
+    };
+    let id = scope.key_id().unwrap();
+    f.trust["keys"][0]["routine"] = json!(scope);
+    f.trust["keys"][0]["id"] = json!(id);
+    let mut authority = operator.trust["keys"][0].take();
+    authority["id"] = json!("operator");
+    f.trust["keys"].as_array_mut().unwrap().push(authority);
+    f.requirements["authorized_release_keys"] = json!(["operator", id]);
+    f
+}
+
+fn publisher_accepts(f: &Fixture) -> bool {
+    devlish_audit::release::check_signing_request(
+        &bytes(&f.manifest),
+        &bytes(&f.requirements),
+        &bytes(&f.trust),
+        f.trust["keys"][0]["id"].as_str().unwrap(),
+    )
+    .is_ok()
+}
+
+#[test]
+fn routine_renewal_and_program_change_still_verify_snapshots() {
+    let mut f = routine();
+    assert!(publisher_accepts(&f));
+    f.check().unwrap();
+    f.manifest["sequence"] = json!(3);
+    f.manifest["release_id"] = json!("updated");
+    f.manifest["valid_from"] = json!(145);
+    f.manifest["artifacts"][9]["sha256"] = json!(sha256(b"new program"));
+    assert!(publisher_accepts(&f));
+    assert!(f.check().unwrap_err().contains("artifact digest"));
+    verify_release(
+        &bytes(&f.manifest),
+        &f.signature(),
+        &bytes(&f.trust),
+        &bytes(&f.requirements),
+        |id| {
+            Ok(if id == "program" {
+                b"new program".to_vec()
+            } else {
+                id.as_bytes().to_vec()
+            })
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn routine_refuses_control_changes_before_resolving_artifacts() {
+    for index in [0, 1, 2, 3, 4, 5, 8] {
+        let mut f = routine();
+        f.manifest["artifacts"][index]["sha256"] = json!(sha256(b"replacement"));
+        assert!(!publisher_accepts(&f));
+        assert!(verify_release(
+            &bytes(&f.manifest),
+            &f.signature(),
+            &bytes(&f.trust),
+            &bytes(&f.requirements),
+            |_| panic!("must reject controls first")
+        )
+        .unwrap_err()
+        .contains("outside routine"));
+    }
+    for field in [
+        "policy_version",
+        "workflow",
+        "target",
+        "environment",
+        "repository",
+        "policy_id",
+    ] {
+        let mut f = routine();
+        f.manifest[field] = json!("changed");
+        f.requirements[field] = json!("changed");
+        assert!(!publisher_accepts(&f) && f.check().is_err());
+    }
+}
+
+#[test]
+fn routine_fails_closed_on_revocation_expiry_weaker_trust_and_replay() {
+    for change in 0..12 {
+        let mut f = routine();
+        match change {
+            0 => f.trust["keys"][1]["revoked"] = json!(true),
+            1 => f.trust["keys"][0]["revoked"] = json!(true),
+            2 => f.requirements["revoked_manifest_sha256"] = json!([sha256(b"installed")]),
+            3 => f.manifest["valid_until"] = json!(201),
+            4 => f.trust["keys"][0]["routine"]["expires"] = json!(300),
+            5 => f.trust["keys"][0]["routine"] = Value::Null,
+            6 => f.trust["keys"][0]["purposes"] = json!(["release-manifest", "audit-receipt"]),
+            7 => {
+                f.requirements["minimum_sequence"] = json!(1);
+                f.manifest["sequence"] = json!(1);
+            }
+            8 => f.requirements["revocations_valid_until"] = json!(150),
+            9 => f.requirements["authorized_release_keys"] = json!([f.trust["keys"][0]["id"]]),
+            10 => {
+                f.trust["keys"][1]["public_key_hex"] =
+                    Fixture::new().trust["keys"][0]["public_key_hex"].take()
+            }
+            _ => f.manifest["artifacts"][9]["id"] = json!("other"),
+        }
+        assert!(
+            !publisher_accepts(&f) && f.check().is_err(),
+            "case {change}"
+        );
+    }
+}
+
+#[test]
+fn routine_selection_never_falls_back_to_operator() {
+    use devlish_audit::release::select_routine;
+    let mut f = routine();
+    let select = |f: &Fixture, publisher: &[u8]| {
+        select_routine(
+            &bytes(&f.manifest),
+            &bytes(&f.requirements),
+            &bytes(&f.trust),
+            &sha256(publisher),
+        )
+    };
+    assert_eq!(select(&f, b"publisher").unwrap(), f.trust["keys"][0]["id"]);
+    assert!(select(&f, b"changed").is_err());
+    f.trust["keys"][0]["revoked"] = json!(true);
+    assert!(select(&f, b"publisher").is_err());
+    assert!(select(&Fixture::new(), b"publisher").is_err());
+}
+
+#[test]
+fn overlapping_grants_require_an_explicit_choice() {
+    let mut f = routine();
+    let mut second = Fixture::new().trust["keys"][0].take();
+    let mut scope: devlish_audit::release::RoutineScope =
+        serde_json::from_value(f.trust["keys"][0]["routine"].clone()).unwrap();
+    scope.baseline = sha256(b"another admitted baseline");
+    let id = scope.key_id().unwrap();
+    second["routine"] = json!(scope);
+    second["id"] = json!(id);
+    f.trust["keys"].as_array_mut().unwrap().push(second);
+    f.requirements["authorized_release_keys"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(id));
+    assert!(devlish_audit::release::select_routine(
+        &bytes(&f.manifest),
+        &bytes(&f.requirements),
+        &bytes(&f.trust),
+        &sha256(b"publisher")
+    )
+    .unwrap_err()
+    .contains("multiple routine grants"));
 }

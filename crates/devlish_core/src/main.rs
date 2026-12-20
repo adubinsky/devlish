@@ -1387,6 +1387,7 @@ devlish-core run examples/sample.dvl
 
 - `devlish-core compile <file>` - Compile to bytecode
 - `devlish-core run <file>` - Run a Devlish script
+- `devlish-core keychain enroll-routine SERVICE DEPLOYMENT [--check]` - Scope a separate publisher to an admitted application
 - `devlish-core keychain enroll SERVICE KEY_ID` - Enroll a macOS publisher key (make macos-publisher)
 - `devlish-core pack-application ARTIFACTS --manifest FILE --keychain SERVICE KEY_ID --trust FILE --requirements FILE (--check | --output DIR)` - Check or sign a release on macOS
 - `devlish-core install-application BUNDLE --deployment PRIVATE_DIR [--update | --provision-from TRUSTED_OPERATOR_DIRECTORY]` - Install a signed application on a supported Unix host
