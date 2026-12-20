@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "summary.json": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": [
+            "diligence",
+            "closing"
+          ]
+        },
+        "structure": {
+          "type": "string",
+          "enum": [
+            "asset-sale",
+            "credit-transfer",
+            "unknown"
+          ]
+        },
+        "matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "requirement_id": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "portfolio",
+                  "site"
+                ]
+              },
+              "target_id": {
+                "type": "string"
+              },
+              "doc_type": {
+                "type": "string"
+              },
+              "required": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "partial",
+                  "missing",
+                  "not-applicable",
+                  "not-reviewed"
+                ]
+              },
+              "requirement_ref": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target_id": {
+                      "type": "string"
+                    },
+                    "doc_type": {
+                      "type": "string"
+                    },
+                    "review_state": {
+                      "type": "string",
+                      "enum": [
+                        "complete",
+                        "partial",
+                        "unknown"
+                      ]
+                    },
+                    "source_ref": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "target_id",
+                    "doc_type",
+                    "review_state",
+                    "source_ref",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "requirement_id",
+              "scope",
+              "target_id",
+              "doc_type",
+              "required",
+              "status",
+              "requirement_ref",
+              "evidence"
+            ],
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "required": {
+                    "const": null
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "not-reviewed"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "required": {
+                    "const": false
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "not-applicable"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "required": {
+                    "const": true
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "present",
+                      "partial",
+                      "missing",
+                      "not-reviewed"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "stage",
+        "structure",
+        "matrix"
+      ],
+      "additionalProperties": false
+    },
+    "report.html": {
+      "type": "string",
+      "contentMediaType": "text/html"
+    }
+  },
+  "required": [
+    "summary.json",
+    "report.html"
+  ],
+  "additionalProperties": false
+}

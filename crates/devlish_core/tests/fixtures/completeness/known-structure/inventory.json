@@ -1,0 +1,22 @@
+{
+  "evidence": [
+    {
+      "doc_type": "agreement",
+      "review_state": "partial",
+      "source_ref": "third:1",
+      "target_id": "P3",
+      "title": "Draft agreement"
+    },
+    {
+      "doc_type": "transfer-election",
+      "review_state": "complete",
+      "source_ref": "third:2",
+      "target_id": "P3",
+      "title": "Transfer election"
+    }
+  ],
+  "reviewed_targets": [
+    "P3",
+    "Solo"
+  ]
+}

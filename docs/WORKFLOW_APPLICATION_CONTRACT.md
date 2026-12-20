@@ -98,7 +98,7 @@ Settings and routes use existing Devlish literal declarations so the host can in
 
 In `config/routes.dvl`, assign each literal route record to a name and finish with `Respond with list of` followed by the route names. Each record has string fields `method` (uppercase), `path` (an absolute URL path), and `workflow` (a declared id). An empty file exposes zero routes. The checker reads the parsed declarations without invoking `Respond`.
 
-Schema checks accept JSON objects and booleans and inspect the shape of common keywords such as `type`, `properties`, `required` and `items`. They do not evaluate payloads or retrieve external schemas.
+Schema checks accept JSON objects and booleans and inspect the shape of common keywords such as `type`, `properties`, `required` and `items`. The ordinary application check does not evaluate payloads or retrieve external schemas. For Check Document Completeness, use the [static skill contract check](DEVL-283-skill-mapping.md) to validate input and retained output files.
 
 Checking the existing `~/code/dvl_server` checkout exits with status 1 and reports `devlish.toml: expected convention = "1"`. Its file mapping still needs agreement. Do not overwrite it with `devlish new`. Do not treat `capabilities/` or `devlish.lock` as admission.
 

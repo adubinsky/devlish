@@ -1,0 +1,58 @@
+{
+  "portfolio_id": "P3",
+  "rules": [
+    {
+      "doc_type": "agreement",
+      "requirement_id": "R1",
+      "scope": "portfolio",
+      "source_ref": "operator-checklist:R1",
+      "stage": "all",
+      "structure": "all"
+    },
+    {
+      "doc_type": "engineering",
+      "requirement_id": "R2",
+      "scope": "site",
+      "source_ref": "operator-checklist:R2",
+      "stage": "diligence",
+      "structure": "all"
+    },
+    {
+      "doc_type": "site-rights",
+      "requirement_id": "R3",
+      "scope": "site",
+      "source_ref": "operator-checklist:R3",
+      "stage": "all",
+      "structure": "asset-sale"
+    },
+    {
+      "doc_type": "transfer-election",
+      "requirement_id": "R4",
+      "scope": "portfolio",
+      "source_ref": "operator-checklist:R4",
+      "stage": "closing",
+      "structure": "credit-transfer"
+    },
+    {
+      "doc_type": "commissioning",
+      "requirement_id": "R5",
+      "scope": "site",
+      "source_ref": "operator-checklist:R5",
+      "stage": "closing",
+      "structure": "all"
+    },
+    {
+      "doc_type": "insurance",
+      "requirement_id": "R6",
+      "scope": "portfolio",
+      "source_ref": "operator-checklist:R6",
+      "stage": "all",
+      "structure": "all"
+    }
+  ],
+  "site_ids": [
+    "Solo"
+  ],
+  "stage": "closing",
+  "structure": "credit-transfer"
+}
