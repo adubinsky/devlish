@@ -3,6 +3,8 @@ use serde_json::{json, Map, Number, Value};
 use std::collections::{HashMap, HashSet};
 
 pub mod artifact_validation;
+#[cfg(feature = "native")]
+pub mod application_check;
 pub mod governed_run;
 pub mod integrity;
 #[cfg(feature = "native")]
@@ -740,6 +742,14 @@ pub fn compile_source(
     source: &str,
     options: CompileOptions,
 ) -> Result<BytecodePackage, CompileError> {
+    compile_source_with_root(source, options, None)
+}
+
+fn compile_source_with_root(
+    source: &str,
+    options: CompileOptions,
+    import_root: Option<&std::path::Path>,
+) -> Result<BytecodePackage, CompileError> {
     let mut collected: Vec<(std::path::PathBuf, String)> = Vec::new();
     match detect_and_parse(source)? {
         ParsedSource::Flat(mut program) => {
@@ -752,6 +762,7 @@ pub fn compile_source(
             let direct_uses = resolve_imports(
                 &mut program.statements,
                 &options,
+                import_root,
                 &mut imported,
                 &mut active,
                 &mut collected,
@@ -780,6 +791,7 @@ pub fn compile_source(
                 let direct_uses = resolve_imports(
                     &mut method.body,
                     &options,
+                    import_root,
                     &mut imported,
                     &mut active,
                     &mut collected,
@@ -978,6 +990,40 @@ fn build_source_closure(
     }
 }
 
+struct ImportFile {
+    // Nested imports resolve relative to the import's spelling, even for symlinks.
+    path: std::path::PathBuf,
+    read_path: std::path::PathBuf,
+}
+
+fn checked_import_path(
+    name: &str,
+    options: &CompileOptions,
+    root: Option<&std::path::Path>,
+    line: usize,
+    source_text: &str,
+) -> Result<Option<ImportFile>, CompileError> {
+    if root.is_some() && std::path::Path::new(name).is_absolute() {
+        return Err(CompileError::single(line, "absolute import path", source_text));
+    }
+    let Some(path) = resolve_import_path(name, &options.source_path, &options.search_paths) else {
+        return Ok(None);
+    };
+    let read_path = if let Some(root) = root {
+        let canonical = path.canonicalize()
+            .map_err(|e| CompileError::single(line, e.to_string(), source_text))?;
+        if !canonical.starts_with(root) {
+            return Err(CompileError::single(
+                line, format!("import outside application: {name}"), source_text,
+            ));
+        }
+        canonical
+    } else {
+        path.clone()
+    };
+    Ok(Some(ImportFile { path, read_path }))
+}
+
 fn resolve_import_path(
     import_path: &str,
     source_path: &Option<String>,
@@ -1033,6 +1079,7 @@ fn devlish_project_import_dirs(start: &std::path::Path) -> Vec<std::path::PathBu
 fn resolve_imports(
     statements: &mut Vec<Statement>,
     options: &CompileOptions,
+    import_root: Option<&std::path::Path>,
     imported: &mut HashSet<String>,
     active: &mut HashSet<String>,
     collected: &mut Vec<(std::path::PathBuf, String)>,
@@ -1093,10 +1140,12 @@ fn resolve_imports(
             let mut fragment = Vec::new();
             if imported.insert(canonical.clone()) {
                 let (module_source, closure_path, child_source_path) =
-                    locate_module(&module, options, line, &source_text)?;
+                    locate_module(&module, options, import_root, line, &source_text)?;
                 collected.push((closure_path, module_source.clone()));
 
-                let module_program = parse_source(&module_source)?;
+                let module_program = parse_source(&module_source).map_err(|e|
+                    CompileError::single(line, format!("in module {module}: {e}"), &source_text)
+                )?;
                 let mut module_stmts = module_program.statements;
                 let child_options = CompileOptions {
                     source_path: child_source_path,
@@ -1106,6 +1155,7 @@ fn resolve_imports(
                 let child_direct = resolve_imports(
                     &mut module_stmts,
                     &child_options,
+                    import_root,
                     imported,
                     active,
                     collected,
@@ -1198,8 +1248,8 @@ fn resolve_imports(
             let line = statements[i].line;
             let source_text = statements[i].source_text.clone();
 
-            let resolved =
-                resolve_import_path(&import_path, &options.source_path, &options.search_paths)
+            let ImportFile { path: resolved, read_path } =
+                checked_import_path(&import_path, options, import_root, line, &source_text)?
                     .ok_or_else(|| {
                         CompileError::single(
                             line,
@@ -1253,7 +1303,7 @@ fn resolve_imports(
                 continue;
             }
 
-            let imported_source = std::fs::read_to_string(&resolved).map_err(|err| {
+            let imported_source = std::fs::read_to_string(&read_path).map_err(|err| {
                 CompileError::single(
                     line,
                     format!("Failed to read import {}: {err}", resolved.display()),
@@ -1262,7 +1312,9 @@ fn resolve_imports(
             })?;
             collected.push((resolved.clone(), imported_source.clone()));
 
-            let imported_program = parse_source(&imported_source)?;
+            let imported_program = parse_source(&imported_source).map_err(|e|
+                CompileError::single(line, format!("in import {import_path}: {e}"), &source_text)
+            )?;
             let mut imported_stmts = imported_program.statements;
 
             // Recursively resolve imports in the imported file
@@ -1274,6 +1326,7 @@ fn resolve_imports(
             let child_direct = resolve_imports(
                 &mut imported_stmts,
                 &child_options,
+                import_root,
                 imported,
                 active,
                 collected,
@@ -1361,6 +1414,7 @@ fn bundled_stdlib_source(name: &str) -> Option<&'static str> {
 fn locate_module(
     module: &str,
     options: &CompileOptions,
+    import_root: Option<&std::path::Path>,
     line: usize,
     source_text: &str,
 ) -> Result<(String, std::path::PathBuf, Option<String>), CompileError> {
@@ -1372,7 +1426,7 @@ fn locate_module(
         ));
     }
     let file = format!("{module}.dvl");
-    let resolved = resolve_import_path(&file, &options.source_path, &options.search_paths)
+    let ImportFile { path: resolved, read_path } = checked_import_path(&file, options, import_root, line, source_text)?
         .ok_or_else(|| {
             CompileError::single(
                 line,
@@ -1383,7 +1437,7 @@ fn locate_module(
                 source_text,
             )
         })?;
-    let content = std::fs::read_to_string(&resolved).map_err(|err| {
+    let content = std::fs::read_to_string(&read_path).map_err(|err| {
         CompileError::single(
             line,
             format!("Failed to read module {}: {err}", resolved.display()),
@@ -1955,6 +2009,7 @@ pub fn lint_source(
             let direct_uses = resolve_imports(
                 &mut program.statements,
                 &options,
+                None,
                 &mut imported,
                 &mut active,
                 &mut collected,
@@ -1998,6 +2053,7 @@ pub fn lint_source(
                 let direct_uses = resolve_imports(
                     &mut method.body,
                     &options,
+                    None,
                     &mut imported,
                     &mut active,
                     &mut collected,

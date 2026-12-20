@@ -1,6 +1,6 @@
 # Devlish application contract
 
-Status: Step 1 of [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280), 2026-10-26. This is the framework contract and capability audit required by `docs/WORKFLOW_APPLICATION_PLAN.md` before a generator, framework programs, or a `dvl_server` move. It describes the target. It does not claim the files or commands below exist.
+Status: Step 1 of [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280), 2026-10-26. This is the framework contract and capability audit required by `docs/WORKFLOW_APPLICATION_PLAN.md` before a generator, framework programs, or a `dvl_server` move. The static checker implements the convention-v1 checks described below. The application lifecycle and serving model remain targets.
 
 Convention version is `1`. `devlish.toml` remains non-executable metadata. Framework behavior stays in Devlish. The host admits programs, enforces policy and budgets, and records effects. A Devlish program does not approve itself, choose its own profile, or start a second executor.
 
@@ -72,7 +72,7 @@ These block a Devlish framework program from owning the behavior. They are not p
 | Configuration precedence | JSON read and record operations exist | No environment-variable effect. No TOML reader. `.dvl` settings are programs, so reading them means compiling and running them. |
 | Feature discovery | `file_list` and `file_glob` exist as permitted effects | Static checking must not execute the application to discover it. Import does not scan a directory. |
 | Route registration | Host parses `serve.json` and maps a path to a source file | No host operation lets an admitted program register a listener or select a route. Verified serve has no named routes. |
-| Contract validation | JSON read exists | No JSON Schema evaluator. A schema file can be checked for shape by a future host checker. Devlish has no user-defined schema type. |
+| Contract validation | JSON read exists | No JSON Schema evaluator. The host checker inspects schema structure. Devlish has no user-defined schema type. |
 | Policy composition | One optional policy path per legacy route | The host does not load an application policy and a narrowing workflow policy together. A workflow must not be able to replace the application policy. |
 | Build and generate | `devlish compile` is a host command | No compile or admit effect. Adding one inside a program would create a second executor. Build orchestration has to call the existing compiler from the host. |
 | Lifecycle | The host process is the server | No reload, port, or process effect. `threading` and `subprocess` stay deferred. `devlish dev` and `devlish start` have to remain host commands over already admitted artifacts. |
@@ -80,9 +80,9 @@ These block a Devlish framework program from owning the behavior. They are not p
 
 Language extensions are not required for the directory convention, `convention = "1"`, JSON budgets, or a host `devlish check` that reads files and compiles sources without running effects. They are required before `application.dvl` can see environment values or before a program can compile, admit, or serve another program. Those extensions need an explicit discussion. Do not fill them by moving boot, routing, or lifecycle into a Rust application framework.
 
-## Next implementation slice
+## Checking a project
 
-`devlish check` can validate convention version 1 without generating Devlish templates and without running effects:
+Run `devlish check [directory]` from the normal CLI. The directory defaults to the current directory. The checker reads the application and compiles sources in memory. A successful check exits with status 0. A failed check writes a diagnostic to stderr and exits with status 1.
 
 - `devlish.toml` exists and `convention` is `"1"`.
 - Required paths exist and stay inside the project after symlink resolution.
@@ -92,6 +92,14 @@ Language extensions are not required for the directory convention, `convention =
 - `policies/limits.json` is the known budget shape.
 - Feature `.dvl` sources compile with `validate`. Compilation failure is a check failure.
 
-The current `dvl_server` tree fails that check until its file mapping is agreed. Do not overwrite it with `devlish new`. Do not treat `capabilities/` or `devlish.lock` as admission.
+The checker reads each immediate feature directory under `workflows/`. Its `workflow.toml` requires string fields `id` (the directory name) and `entry`. Optional `input_schema` and `output_schema` default to `input.schema.json` and `output.schema.json`. These paths and optional `policy` are relative to the feature directory. Application, boot, lifecycle, configuration, operator policy and all feature Devlish sources must compile. On-disk imports and modules must resolve inside the project. The bundled standard library is available.
 
-After that checker is in place, generated `.dvl` entry points and the shared framework programs still wait for language-authoring approval. Verified named routes, policy composition, and the `dvl_server` move stay on steps 3 and 6 of the plan.
+Settings and routes use existing Devlish literal declarations so the host can inspect them without a VM. Settings files return a record. The required development and production overrides can be empty. The `policy` and `limits` settings, when supplied, name the fixed operator files above. The checker uses the runtime's `instruction_limit` and `effect_budget` parser.
+
+In `config/routes.dvl`, assign each literal route record to a name and finish with `Respond with list of` followed by the route names. Each record has string fields `method` (uppercase), `path` (an absolute URL path), and `workflow` (a declared id). An empty file exposes zero routes. The checker reads the parsed declarations without invoking `Respond`.
+
+Schema checks accept JSON objects and booleans and inspect the shape of common keywords such as `type`, `properties`, `required` and `items`. They do not evaluate payloads or retrieve external schemas.
+
+Checking the existing `~/code/dvl_server` checkout exits with status 1 and reports `devlish.toml: expected convention = "1"`. Its file mapping still needs agreement. Do not overwrite it with `devlish new`. Do not treat `capabilities/` or `devlish.lock` as admission.
+
+Generated `.dvl` entry points and the shared framework programs still wait for language-authoring approval. Verified named routes, policy composition, and the `dvl_server` move stay on steps 3 and 6 of the plan.
