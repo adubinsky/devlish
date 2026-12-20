@@ -2232,3 +2232,69 @@ fn workspace_requires_signed_controls_and_a_fresh_log() {
     assert!(!denied.status.success() && denied.stdout.is_empty());
     assert!(!f.dir.join("other.jsonl").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn pinned_workspace_result_matches_synced_policy_records() {
+    let f = workspace_fixture(2);
+    let server = VerifiedServer::start(&f);
+    let mut command: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let log = f.dir.join("http-logs/baseline.jsonl");
+    for (pin, status) in [
+        (Value::Null, 400),
+        (json!("bad"), 400),
+        (json!("0".repeat(64)), 412),
+    ] {
+        command["expected_release_sha256"] = pin;
+        let (code, body) = server.request("POST", "/v1/run", true, &command.to_string());
+        assert_eq!(code, status);
+        assert!(body.get("record").is_none() && !log.exists());
+    }
+    let release = sha256(&fs::read(f.dir.join("manifest.json")).unwrap());
+    command["expected_release_sha256"] = json!(release);
+    let (status, body) = server.request("POST", "/v1/run", true, &command.to_string());
+    assert_eq!(status, 200, "{body}");
+    let r = &body["record"];
+    let lines: Vec<Value> = fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let start = &lines[0]["record"];
+    assert_eq!(r["session_id"], "baseline");
+    assert_eq!(r["version"], 1);
+    assert_eq!(r["release_sha256"], release);
+    assert_eq!(r["policy_sha256"], start["policy"]["verified_file_sha256"]);
+    assert_eq!(r["input_sha256"], start["input_sha256"]);
+    assert_eq!(r["request_input_sha256"], sha256(&bytes(&command["input"])));
+    assert_eq!(r["terminal_sha256"], lines.last().unwrap()["record_sha256"]);
+    assert_eq!(r["effect_attempts"], 5);
+    assert_eq!(r["outcome"], "completed");
+    assert_eq!(r["execution_origin_verified"], false);
+    for name in ["summary.json", "report.html"] {
+        assert_eq!(
+            r["output_sha256"][name],
+            sha256(workspace_file("baseline", name).as_bytes())
+        );
+    }
+    assert!(!r.to_string().contains("room:"));
+    assert!(!r.to_string().contains("/workspace"));
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_session_returns_no_record_on_incomplete_execution() {
+    let f = workspace_fixture(1);
+    let server = VerifiedServer::start(&f);
+    let mut command: Value = serde_json::from_str(&workspace_body("changed")).unwrap();
+    command["expected_release_sha256"] =
+        json!(sha256(&fs::read(f.dir.join("manifest.json")).unwrap()));
+    let send = || server.request("POST", "/v1/run", true, &command.to_string());
+    for expected in [422, 409] {
+        let (code, body) = send();
+        assert_eq!(code, expected);
+        for field in ["record", "responses", "outputs"] {
+            assert!(body.get(field).is_none());
+        }
+    }
+}
