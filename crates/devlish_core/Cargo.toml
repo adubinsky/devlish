@@ -25,7 +25,7 @@ devlish-audit = { path = "../devlish_audit", optional = true }
 devlish-vm = { path = "../devlish_vm" }
 devlish-llm = { path = "../devlish_llm", optional = true }
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.150"
+serde_json = { version = "=1.0.150", features = ["raw_value"] }
 ureq = { version = "2.12", optional = true }
 calamine = { version = "0.26", optional = true }
 glob = "0.3"
