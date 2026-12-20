@@ -29,7 +29,7 @@ struct State {
 #[serde(deny_unknown_fields)]
 struct RunRequest {
     session_id: String,
-    input: Value,
+    input: Box<serde_json::value::RawValue>,
 }
 
 pub(super) fn run(args: Vec<String>) -> Result<(), String> {
@@ -195,6 +195,24 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             json!({"error":"session already exists; no retry performed"}),
         );
     }
+    if admitted.requires_workspace() {
+        return match admitted.execute_workspace(command.input.get().as_bytes(), &log) {
+            Ok(outputs) => reply(
+                request,
+                200,
+                json!({"success":true,"session_id":command.session_id,"paused":false,"responses":[],"outputs":outputs}),
+            ),
+            Err(_) => reply(
+                request,
+                422,
+                json!({"error":"Workspace run failed. No files are available. Check the session log before you try again."}),
+            ),
+        };
+    }
+    let input = match serde_json::from_str(command.input.get()) {
+        Ok(value) => value,
+        Err(_) => return reply(request, 400, json!({"error":"invalid verified request"})),
+    };
     let credentials = match super::CredentialStore::verified() {
         Ok(credentials) => credentials,
         Err(_) => {
@@ -208,7 +226,7 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
     let mut host = super::NativeHost::new(credentials, None);
     host.verified_model_route = Some(admitted.model_route());
     host.response_buffer = Some(ResponseBuffer::new());
-    let result = admitted.execute(command.input, &log, &mut host);
+    let result = admitted.execute(input, &log, &mut host);
     let buffer = host
         .response_buffer
         .take()

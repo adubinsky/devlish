@@ -1,4 +1,5 @@
 //! Shared signed-release admission and governed session execution.
+mod workspace;
 use devlish_audit::{
     read_bounded,
     release::{verify_release, Manifest, Role},
@@ -44,6 +45,7 @@ struct LocalArtifact {
 /// the durable rollback lock. Construction requires independently trusted
 /// operator configuration; this type does not authenticate remote clients.
 pub struct VerifiedSession {
+    workspace: bool,
     program: Value,
     policy: EffectPolicy,
     log_context: Value,
@@ -180,6 +182,9 @@ impl VerifiedSession {
             .remove(&profile.containment_id)
             .ok_or("missing containment snapshot")?;
         let controls = Controls::parse(&permissions_bytes, &catalog_bytes, &containment_bytes)?;
+        if controls.workspace && evidence {
+            return Err("workspace evidence capture is disabled".into());
+        }
         let policy_bytes = retained
             .remove(&profile.policy_id)
             .ok_or("missing verified policy snapshot")?;
@@ -206,6 +211,7 @@ impl VerifiedSession {
             .ok_or("missing runtime")?;
         let admission = release.admit(&base.join(&profile.admission_state))?;
         Ok(Self {
+            workspace: controls.workspace,
             _admission: admission,
             program_path: paths
                 .remove(&profile.program_id)
@@ -248,7 +254,10 @@ impl VerifiedSession {
     /// Reducer workflows can be retried after a lost state commit because their
     /// signed permissions allow only a response to the server's private sink.
     pub fn response_only_release(&self) -> Option<&str> {
-        if self.allowed_effects.len() != 1 || !self.allowed_effects.contains("respond") {
+        if self.workspace
+            || self.allowed_effects.len() != 1
+            || !self.allowed_effects.contains("respond")
+        {
             return None;
         }
         self.log_context["release_manifest_sha256"].as_str()
@@ -263,6 +272,37 @@ impl VerifiedSession {
         log_path: &Path,
         host: &mut dyn devlish_vm::HostEffects,
     ) -> Result<crate::governed_run::Completion, String> {
+        if self.workspace {
+            return Err("release requires private workspace".into());
+        }
+        self.run_bound(input, log_path, host)
+            .map(|(completion, _)| completion)
+    }
+
+    pub fn requires_workspace(&self) -> bool {
+        self.workspace
+    }
+
+    /// Keep the original JSON until duplicate fields and size have been checked.
+    pub fn execute_workspace(self, raw: &[u8], log_path: &Path) -> Result<Value, String> {
+        if !self.workspace {
+            return Err("release has no private workspace".into());
+        }
+        let mut host = workspace::Workspace::stage(raw)?;
+        let input = serde_json::from_slice(raw).map_err(|_| "invalid workspace input")?;
+        let (completion, failed) = self.run_bound(input, log_path, &mut host)?;
+        if failed || completion.paused {
+            return Err("workspace execution incomplete".into());
+        }
+        host.collect()
+    }
+
+    fn run_bound(
+        self,
+        input: Value,
+        log_path: &Path,
+        host: &mut dyn devlish_vm::HostEffects,
+    ) -> Result<(crate::governed_run::Completion, bool), String> {
         let guard = dispatch_clock_guard(self.admitted_at, self.expires_at, || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -280,7 +320,9 @@ impl VerifiedSession {
         )?;
         let run = crate::governed_run::GovernedRun::new(
             self.program,
-            input,
+            // The start record binds the supplied envelope. The program must
+            // obtain its contents through governed read_file effects.
+            if self.workspace { json!({}) } else { input },
             self.policy,
             self.instruction_limit,
             self.allowed_effects,
@@ -298,7 +340,8 @@ impl VerifiedSession {
         };
         let run = run.with_dispatch_guard(guard);
         // _admission remains owned through execution and final durable recording.
-        run.run(host, &mut log).map_err(|e| e.to_string())
+        let completion = run.run(host, &mut log).map_err(|e| e.to_string())?;
+        Ok((completion, log.effect_failed))
     }
 }
 
@@ -329,6 +372,7 @@ struct Containment {
     mode: String,
 }
 struct Controls {
+    workspace: bool,
     effect_budget: Option<devlish_vm::effect_budget::EffectBudget>,
     llm_route: Option<devlish_llm::governed::ApprovedModel>,
     allowed_effects: std::collections::BTreeSet<String>,
@@ -350,7 +394,7 @@ impl Controls {
             || c.format_version != 1
             || isolation.format != "devlish-containment-profile"
             || isolation.format_version != 1
-            || isolation.mode != "in-process"
+            || !matches!(isolation.mode.as_str(), "in-process" | workspace::MODE)
         {
             return Err("unsupported release enforcement controls".into());
         }
@@ -402,7 +446,26 @@ impl Controls {
         if allowed_effects.contains("llm_complete") && llm_route.is_none() {
             return Err("verified model effects require an approved catalog route".into());
         }
+        let workspace = isolation.mode == workspace::MODE;
+        if workspace {
+            let limits = p.effect_budget.as_ref().ok_or("missing workspace budget")?;
+            if p.instruction_limit > 100_000
+                || limits["total"].as_u64().is_none_or(|n| n > 12)
+                || allowed_effects.len() != 3
+                || [("read_file", 2), ("write_file", 2), ("respond", 1)]
+                    .iter()
+                    .any(|(name, max)| {
+                        !allowed_effects.contains(*name)
+                            || limits["per_effect"][*name]
+                                .as_u64()
+                                .is_none_or(|n| n > *max)
+                    })
+            {
+                return Err("invalid workspace permissions or limits".into());
+            }
+        }
         Ok(Self {
+            workspace,
             effect_budget,
             llm_route,
             allowed_effects,

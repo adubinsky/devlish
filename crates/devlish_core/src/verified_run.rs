@@ -30,13 +30,18 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     let log = options.get("--policy-log").ok_or(USAGE)?;
     let session = options.get("--session-id").ok_or(USAGE)?;
     let input = options.get("--input").copied().unwrap_or("{}");
-    let input: Value =
-        serde_json::from_str(input).map_err(|e| format!("invalid input JSON: {e}"))?;
     let path = std::env::var_os("DEVLISH_VERIFIED_PROFILE")
         .map(PathBuf::from)
         .ok_or("run-verified requires an operator-configured DEVLISH_VERIFIED_PROFILE")?;
     let admitted =
         devlish_core::verified_session::VerifiedSession::admit(&path, session, evidence)?;
+    if admitted.requires_workspace() {
+        let outputs = admitted.execute_workspace(input.as_bytes(), Path::new(log))?;
+        println!("{}", json!({"success":true,"outputs":outputs}));
+        return Ok(());
+    }
+    let input: Value =
+        serde_json::from_str(input).map_err(|e| format!("invalid input JSON: {e}"))?;
     let mut host = super::NativeHost::new(super::CredentialStore::verified()?, None);
     host.verified_model_route = Some(admitted.model_route());
     let completion = admitted.execute(input, Path::new(log), &mut host)?;

@@ -188,6 +188,26 @@ pub fn decode_workspace_inputs(
     Ok(files)
 }
 
+pub(crate) fn validate_workspace_outputs(
+    inputs: &[String; 2],
+    summary: &str,
+    report: &str,
+) -> Result<()> {
+    let parse = |s: &str| {
+        serde_json::from_str::<Unique>(s)
+            .map(|u| u.0)
+            .map_err(|_| "invalid workspace JSON".to_string())
+    };
+    let summary = parse(summary)?;
+    let schema = serde_json::from_str(OUTPUT).map_err(|_| "invalid embedded output schema")?;
+    validate(
+        &schema,
+        &json!({"summary.json":summary,"report.html":report}),
+    )?;
+    check_summary(&parse(&inputs[0])?, &parse(&inputs[1])?, &summary)?;
+    check_report(&summary, report)
+}
+
 // All indexed fields below have already passed the pinned JSON Schema.
 fn check_inputs(req: &Value, inv: &Value) -> Result<()> {
     let mut targets = HashSet::new();

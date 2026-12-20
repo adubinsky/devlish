@@ -7,6 +7,7 @@ use std::path::Path;
 
 pub struct PolicyLog {
     file: File,
+    pub(crate) effect_failed: bool,
     sequence: u64,
     previous_hash: String,
 }
@@ -64,6 +65,7 @@ impl PolicyLog {
             .map_err(|e| format!("cannot create policy log {}: {e}", path.display()))?;
         let mut log = Self {
             file,
+            effect_failed: false,
             sequence: 0,
             previous_hash: String::new(),
         };
@@ -97,6 +99,12 @@ impl PolicyLog {
 
 impl PolicyRecorder for PolicyLog {
     fn record(&mut self, record: &Value) -> Result<(), String> {
+        // A program may catch a denial. Never publish staged files after one.
+        self.effect_failed |= match record["type"].as_str() {
+            Some("effect_decision") => record["allow"] != true,
+            Some("effect_outcome") => record["outcome"]["status"] != "succeeded",
+            _ => false,
+        };
         let mut envelope = json!({"sequence":self.sequence, "previous_sha256":self.previous_hash,
             "record":record});
         let hash = sha256_hex(&serde_json::to_vec(&envelope).map_err(|e| e.to_string())?);

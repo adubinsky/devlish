@@ -2052,3 +2052,183 @@ fn named_application_install_launch_and_upgrade() {
     fs::write(&pointer, first).unwrap();
     assert!(!launch(&["--input", "{}"]).status.success());
 }
+
+// Exact DEVL-273 source lines and limits from the DEVL-283 mapping. Compile
+// only inside the existing signed test fixture, with no operator credentials.
+fn workspace_fixture(writes: u64) -> Fixture {
+    let mut f = Fixture::new();
+    let source: Value =
+        serde_json::from_str(include_str!("fixtures/completeness/source.json")).unwrap();
+    let mapping: Value = serde_json::from_str(include_str!(
+        "../../../docs/skill-contract/check-document-completeness.json"
+    ))
+    .unwrap();
+    let file = |name: &str| {
+        let text: String = source[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            sha256(text.as_bytes()),
+            mapping["source"]["files_sha256"][name]
+        );
+        text
+    };
+    let policy = json!("controller.document_completeness");
+    f.manifest["policy_id"] = policy.clone();
+    f.requirements["policy_id"] = policy;
+    f.profile["admission_state"] = json!("workspace-admission.json");
+    devlish_audit::admission::initialize(
+        &f.dir.join("workspace-admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    replace_compiled(&mut f, "program", &file("app.dvl"));
+    replace_compiled(&mut f, "policy", &file("policy.dvl"));
+    let mut permissions: Value = serde_json::from_str(&file("limits.json")).unwrap();
+    permissions["format"] = json!("devlish-runtime-permissions");
+    permissions["format_version"] = json!(1);
+    permissions["allowed_effects"] = json!(["read_file", "write_file", "respond"]);
+    permissions["effect_budget"]["per_effect"]["write_file"] = json!(writes);
+    replace_json(
+        &mut f,
+        "tool-catalog",
+        json!({"format":"devlish-tool-catalog","format_version":1,"host_effects":permissions["allowed_effects"]}),
+    );
+    replace_json(&mut f, "permissions", permissions);
+    replace_json(
+        &mut f,
+        "containment",
+        json!({"format":"devlish-containment-profile","format_version":1,"mode":"check-document-completeness-v1"}),
+    );
+    f
+}
+fn workspace_file(case: &str, name: &str) -> String {
+    fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/completeness")
+            .join(case)
+            .join(name),
+    )
+    .unwrap()
+}
+fn workspace_body(case: &str) -> String {
+    let mut input = json!({});
+    for name in ["requirements.json", "inventory.json"] {
+        input[name] = serde_json::from_str(&workspace_file(case, name)).unwrap();
+    }
+    json!({"session_id":case,"input":input}).to_string()
+}
+
+#[test]
+fn workspace_signed_runs_return_only_their_own_validated_files() {
+    std::thread::scope(|scope| {
+        for case in ["baseline", "changed"] {
+            scope.spawn(move || {
+                let f = workspace_fixture(2);
+                let server = VerifiedServer::start(&f);
+                let body = workspace_body(case);
+                let (status, response) = server.request("POST", "/v1/run", true, &body);
+                assert_eq!(status, 200, "{response}");
+                assert_eq!(response["responses"], json!([]));
+                assert_eq!(response["outputs"].as_object().unwrap().len(), 2);
+                for name in ["summary.json", "report.html"] {
+                    let artifact = &response["outputs"][name];
+                    let text = artifact["content"].as_str().unwrap();
+                    assert_eq!(artifact["sha256"], sha256(text.as_bytes()));
+                    assert_eq!(artifact["bytes"], text.len());
+                    assert_eq!(text, workspace_file(case, name));
+                }
+                assert_eq!(server.request("POST", "/v1/run", true, &body).0, 409);
+                let duplicate = body.replace(case, "duplicate").replace(
+                    "\"inventory.json\":",
+                    "\"inventory.json\":{},\"inventory.json\":",
+                );
+                let (status, error) = server.request("POST", "/v1/run", true, &duplicate);
+                assert_eq!(status, 422);
+                assert!(error.get("outputs").is_none());
+            });
+        }
+    });
+}
+
+#[test]
+fn workspace_budget_denial_after_first_write_discards_all_files() {
+    let f = workspace_fixture(1);
+    let body: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let output = f.command(&[
+        "run-verified",
+        "--policy-log",
+        "run.jsonl",
+        "--session-id",
+        "failure",
+        "--input",
+        &body["input"].to_string(),
+    ]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let log = fs::read_to_string(f.dir.join("run.jsonl")).unwrap();
+    let records: Vec<Value> = log
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap()["record"].clone())
+        .collect();
+    let writes: Vec<_> = records
+        .iter()
+        .filter(|r| r["effect"] == "write_file")
+        .collect();
+    assert_eq!(writes.len(), 3);
+    assert_eq!(writes[0]["allow"], true);
+    assert_eq!(writes[1]["outcome"]["status"], "succeeded");
+    assert_eq!(writes[2]["allow"], false);
+    assert!(!log.contains("inventory.json"));
+}
+
+#[test]
+fn workspace_requires_signed_controls_and_a_fresh_log() {
+    let mut f = workspace_fixture(2);
+    let body: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let input = body["input"].to_string();
+    let run = || {
+        f.command(&[
+            "run-verified",
+            "--policy-log",
+            "run.jsonl",
+            "--session-id",
+            "protected",
+            "--input",
+            &input,
+        ])
+    };
+    let out = run();
+    assert!(out.status.success());
+    let results: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        results["outputs"]["report.html"]["content"],
+        workspace_file("baseline", "report.html")
+    );
+    let log = fs::read(f.dir.join("run.jsonl")).unwrap();
+    let retry = run();
+    assert!(!retry.status.success() && retry.stdout.is_empty());
+    assert_eq!(log, fs::read(f.dir.join("run.jsonl")).unwrap());
+    let mut permissions: Value =
+        serde_json::from_slice(&fs::read(f.dir.join("permissions")).unwrap()).unwrap();
+    permissions["allowed_effects"] = json!(["read_file", "respond"]);
+    permissions["effect_budget"]["per_effect"]
+        .as_object_mut()
+        .unwrap()
+        .remove("write_file");
+    replace_json(&mut f, "permissions", permissions);
+    let denied = f.command(&[
+        "run-verified",
+        "--policy-log",
+        "other.jsonl",
+        "--session-id",
+        "denied",
+        "--input",
+        &input,
+    ]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(!f.dir.join("other.jsonl").exists());
+}
