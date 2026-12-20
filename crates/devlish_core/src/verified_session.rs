@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -45,6 +46,7 @@ struct LocalArtifact {
 /// the durable rollback lock. Construction requires independently trusted
 /// operator configuration; this type does not authenticate remote clients.
 pub struct VerifiedSession {
+    record: SessionRecord,
     workspace: bool,
     program: Value,
     policy: EffectPolicy,
@@ -59,7 +61,27 @@ pub struct VerifiedSession {
     expires_at: u64,
     _admission: devlish_audit::admission::AdmissionGuard,
 }
+/// Read-only projection of a synced execution record. This is neither a
+/// signed receipt nor proof that a workspace result passed validation.
+#[derive(Clone, Default)]
+pub struct SessionRecord(Arc<OnceLock<Value>>);
+impl SessionRecord {
+    pub fn get(&self) -> Option<&Value> {
+        self.0.get()
+    }
+}
+
 impl VerifiedSession {
+    pub fn record(&self) -> SessionRecord {
+        self.record.clone()
+    }
+
+    pub fn release_sha256(&self) -> &str {
+        self.log_context["release_manifest_sha256"]
+            .as_str()
+            .expect("admission binds the manifest")
+    }
+
     /// Profile and all referenced trust/state paths must be operator-controlled.
     /// Session IDs are correlation identifiers, not authenticated identities.
     /// Errors are operator diagnostics; do not forward them verbatim to clients.
@@ -211,6 +233,7 @@ impl VerifiedSession {
             .ok_or("missing runtime")?;
         let admission = release.admit(&base.join(&profile.admission_state))?;
         Ok(Self {
+            record: SessionRecord::default(),
             workspace: controls.workspace,
             _admission: admission,
             program_path: paths
@@ -318,6 +341,9 @@ impl VerifiedSession {
             self.evidence,
             Some(&self.log_context),
         )?;
+        let policy_digest = self.policy.identity()["verified_file_sha256"].clone();
+        let input_digest =
+            sha256(&serde_json::to_vec(&input).map_err(|_| "invalid session input")?);
         let run = crate::governed_run::GovernedRun::new(
             self.program,
             // The start record binds the supplied envelope. The program must
@@ -341,6 +367,21 @@ impl VerifiedSession {
         let run = run.with_dispatch_guard(guard);
         // _admission remains owned through execution and final durable recording.
         let completion = run.run(host, &mut log).map_err(|e| e.to_string())?;
+        // GovernedRun returns only after syncing its terminal record.
+        self.record
+            .0
+            .set(json!({
+                "version": 1,
+                "session_id": self.log_context["session_id"],
+                "release_sha256": self.log_context["release_manifest_sha256"],
+                "policy_sha256": policy_digest,
+                "input_sha256": input_digest,
+                "terminal_sha256": log.previous_hash,
+                "effect_attempts": log.effects,
+                "outcome": if completion.paused { "paused" } else { "completed" },
+                "execution_origin_verified": false
+            }))
+            .map_err(|_| "session record already set")?;
         Ok((completion, log.effect_failed))
     }
 }

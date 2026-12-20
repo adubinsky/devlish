@@ -30,6 +30,44 @@ struct State {
 struct RunRequest {
     session_id: String,
     input: Box<serde_json::value::RawValue>,
+    #[serde(default, deserialize_with = "release_pin")]
+    expected_release_sha256: Option<String>,
+}
+
+// Only omission preserves the original unpinned protocol. Explicit null is invalid.
+fn release_pin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let digest = String::deserialize(d)?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(serde::de::Error::custom("invalid release digest"));
+    }
+    Ok(Some(digest))
+}
+
+fn project_record(
+    command: &RunRequest,
+    record: &devlish_core::verified_session::SessionRecord,
+    value: &mut Value,
+) {
+    if command.expected_release_sha256.is_none() {
+        return;
+    }
+    if let Some(evidence) = record.get() {
+        let mut evidence = evidence.clone();
+        // Preserve both the wire commitment and the JSON commitment in the policy log.
+        evidence["request_input_sha256"] =
+            json!(devlish_audit::sha256(command.input.get().as_bytes()));
+        evidence["output_sha256"] = json!({});
+        for name in ["summary.json", "report.html"] {
+            if let Some(digest) = value["outputs"][name]["sha256"].as_str() {
+                evidence["output_sha256"][name] = json!(digest);
+            }
+        }
+        value["record"] = evidence;
+    }
 }
 
 pub(super) fn run(args: Vec<String>) -> Result<(), String> {
@@ -186,6 +224,18 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
         Ok(admitted) => admitted,
         Err(_) => return reply(request, 503, json!({"error":"verified admission rejected"})),
     };
+    if command
+        .expected_release_sha256
+        .as_deref()
+        .is_some_and(|pin| pin != admitted.release_sha256())
+    {
+        return reply(
+            request,
+            412,
+            json!({"error":"The verified release differs from the requested release."}),
+        );
+    }
+    let record = admitted.record();
     // Admission validates the correlation ID before it is used in a path.
     let log = state.logs.join(format!("{}.jsonl", command.session_id));
     if std::fs::symlink_metadata(&log).is_ok() {
@@ -197,11 +247,11 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
     }
     if admitted.requires_workspace() {
         return match admitted.execute_workspace(command.input.get().as_bytes(), &log) {
-            Ok(outputs) => reply(
-                request,
-                200,
-                json!({"success":true,"session_id":command.session_id,"paused":false,"responses":[],"outputs":outputs}),
-            ),
+            Ok(outputs) => {
+                let mut value = json!({"success":true,"session_id":command.session_id,"paused":false,"responses":[],"outputs":outputs});
+                project_record(&command, &record, &mut value);
+                reply(request, 200, value)
+            }
             Err(_) => reply(
                 request,
                 422,
@@ -231,7 +281,10 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
         .response_buffer
         .take()
         .expect("installed response sink");
-    let (status, value) = execution_response(result, buffer, &command.session_id);
+    let (status, mut value) = execution_response(result, buffer, &command.session_id);
+    if status == 200 {
+        project_record(&command, &record, &mut value);
+    }
     reply(request, status, value)
 }
 

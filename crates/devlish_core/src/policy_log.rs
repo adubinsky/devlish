@@ -8,8 +8,9 @@ use std::path::Path;
 pub struct PolicyLog {
     file: File,
     pub(crate) effect_failed: bool,
+    pub(crate) effects: u64,
     sequence: u64,
-    previous_hash: String,
+    pub(crate) previous_hash: String,
 }
 
 impl PolicyLog {
@@ -66,6 +67,7 @@ impl PolicyLog {
         let mut log = Self {
             file,
             effect_failed: false,
+            effects: 0,
             sequence: 0,
             previous_hash: String::new(),
         };
@@ -115,6 +117,9 @@ impl PolicyRecorder for PolicyLog {
             .write_all(&bytes)
             .and_then(|()| self.file.sync_all())
             .map_err(|e| format!("cannot persist policy record: {e}"))?;
+        if record["type"] == "effect_decision" {
+            self.effects += 1;
+        }
         self.previous_hash = hash;
         self.sequence += 1;
         Ok(())
