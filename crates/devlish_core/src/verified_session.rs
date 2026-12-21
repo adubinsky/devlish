@@ -1,4 +1,5 @@
 //! Shared signed-release admission and governed session execution.
+mod skill_binding;
 mod workspace;
 use devlish_audit::{
     read_bounded,
@@ -46,6 +47,7 @@ struct LocalArtifact {
 /// the durable rollback lock. Construction requires independently trusted
 /// operator configuration; this type does not authenticate remote clients.
 pub struct VerifiedSession {
+    binding: Option<Value>,
     record: SessionRecord,
     workspace: bool,
     program: Value,
@@ -86,6 +88,35 @@ impl VerifiedSession {
     /// Session IDs are correlation identifiers, not authenticated identities.
     /// Errors are operator diagnostics; do not forward them verbatim to clients.
     pub fn admit(path: &Path, session: &str, evidence: bool) -> Result<Self, String> {
+        Self::open(path, session, evidence, false)
+    }
+
+    /// Read-only admission. Never return the session to a lookup caller.
+    pub fn lookup_skill(path: &Path) -> Result<Value, String> {
+        Self::open(path, "binding-lookup", false, true)?
+            .binding
+            .ok_or_else(|| "no verified binding".into())
+    }
+
+    /// A skill request must never advance a different service's admission floor.
+    pub fn admit_skill(path: &Path, session: &str) -> Result<Self, String> {
+        let admitted = Self::open(path, session, false, true)?;
+        if admitted.binding.is_none() {
+            return Err("no skill binding".into());
+        }
+        Ok(admitted)
+    }
+
+    pub fn skill_fingerprint(&self) -> Option<&str> {
+        self.binding.as_ref()?.get("fingerprint")?.as_str()
+    }
+
+    fn open(
+        path: &Path,
+        session: &str,
+        evidence: bool,
+        require_installed: bool,
+    ) -> Result<Self, String> {
         if session.is_empty()
             || session.len() > 128
             || !session
@@ -231,8 +262,15 @@ impl VerifiedSession {
             .iter()
             .find(|a| a.id == profile.runtime_id)
             .ok_or("missing runtime")?;
-        let admission = release.admit(&base.join(&profile.admission_state))?;
+        let binding = skill_binding::verify(&manifest, &release, controls.workspace)?;
+        let state = base.join(&profile.admission_state);
+        let admission = if require_installed || binding.is_some() {
+            release.require_current(&state)?
+        } else {
+            release.admit(&state)?
+        };
         Ok(Self {
+            binding,
             record: SessionRecord::default(),
             workspace: controls.workspace,
             _admission: admission,
