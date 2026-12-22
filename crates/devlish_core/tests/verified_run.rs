@@ -1484,7 +1484,9 @@ fn required_builder_statements_reject_opaque_evidence_before_native_dispatch() {
 fn require_synthetic_builder(f: &mut Fixture) {
     let generated = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
     let builder = Ed25519KeyPair::from_pkcs8(generated.as_ref()).unwrap();
-    f.manifest["commit"] = json!("a".repeat(40));
+    if f.manifest["commit"] == "test-commit" {
+        f.manifest["commit"] = json!("a".repeat(40));
+    }
     f.requirements["commit"] = f.manifest["commit"].clone();
     let inputs = json!({"workflow":"synthetic-build","build_definition_sha256":sha256(b"definition"),"dependencies_sha256":sha256(b"dependencies"),"builder_image_sha256":sha256(b"image"),"options_sha256":sha256(b"options")});
     f.requirements["build_requirements"] =
@@ -2297,4 +2299,196 @@ fn pinned_session_returns_no_record_on_incomplete_execution() {
             assert!(body.get(field).is_none());
         }
     }
+}
+
+fn skill_fixture() -> Fixture {
+    let mut f = workspace_fixture(2);
+    let mapping = include_bytes!("../../../docs/skill-contract/check-document-completeness.json");
+    let contract: Value = serde_json::from_slice(mapping).unwrap();
+    for doc in [&mut f.requirements, &mut f.manifest] {
+        doc["workflow"] = contract["catalog"]["id"].clone();
+        doc["repository"] = contract["source"]["repository"].clone();
+        doc["commit"] = contract["source"]["commit"].clone();
+    }
+    f.profile["admission_state"] = json!("skill-admission.json");
+    devlish_audit::admission::initialize(
+        &f.dir.join("skill-admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    replace_json(
+        &mut f,
+        "source-closure",
+        json!({
+            "format":"devlish-skill-source-v1", "mapping_sha256":sha256(mapping),
+            "input_sha256":sha256(include_bytes!("../../../docs/skill-contract/input.schema.json")),
+            "output_sha256":sha256(include_bytes!("../../../docs/skill-contract/output.schema.json")),
+            "files_sha256":contract["source"]["files_sha256"],
+            "catalog_sha256":contract["catalog"]["file_sha256"]
+        }),
+    );
+    require_synthetic_builder(&mut f);
+    f
+}
+
+fn install_skill(f: &Fixture) {
+    let mut req = f.requirements.clone();
+    req["evaluated_at"] = json!(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs());
+    let read = |name: &str| fs::read(f.dir.join(name)).unwrap();
+    let release = devlish_audit::release::verify_release(
+        &read("manifest.json"),
+        &read("signature.json"),
+        &read("trust.json"),
+        &bytes(&req),
+        |id| {
+            if id == "runtime" {
+                Ok(fs::read(env!("CARGO_BIN_EXE_devlish-core")).unwrap())
+            } else {
+                Ok(read(id))
+            }
+        },
+    )
+    .unwrap();
+    release.admit(&f.dir.join("skill-admission.json")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_binding_requires_installed_provenance_and_preserves_prior_evidence() {
+    let mut f = skill_fixture();
+    let original = fs::read(f.dir.join("skill-admission.json")).unwrap();
+    assert!(
+        devlish_core::verified_session::VerifiedSession::lookup_skill(&f.dir.join("profile.json"))
+            .is_err()
+    );
+    assert_eq!(
+        original,
+        fs::read(f.dir.join("skill-admission.json")).unwrap()
+    );
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let lookup = || server.request("GET", "/v1/skill-binding", true, "");
+    assert_eq!(server.request("GET", "/v1/skill-binding", false, "").0, 401);
+    let (code, old) = lookup();
+    assert_eq!(code, 200, "{old}");
+    assert_eq!(old["release"], sha256(&bytes(&f.manifest)));
+    let send = |cmd: &Value| server.request("POST", "/v1/run", true, &cmd.to_string());
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = old["release"].clone();
+    assert_eq!(send(&cmd).0, 412);
+    cmd["expected_skill_fingerprint"] = json!("0".repeat(64));
+    assert_eq!(send(&cmd).0, 412);
+    cmd["expected_skill_fingerprint"] = old["fingerprint"].clone();
+    let log = f.dir.join("http-logs/baseline.jsonl");
+    assert!(!log.exists());
+    let (code, first) = send(&cmd);
+    assert_eq!(code, 200, "{first}");
+    assert_eq!(first["record"]["release_sha256"], old["release"]);
+    assert_eq!(
+        first["outputs"]["summary.json"]["content"],
+        workspace_file("baseline", "summary.json")
+    );
+    let first_log = fs::read(&log).unwrap();
+    f.manifest["sequence"] = json!(6);
+    f.manifest["release_id"] = json!("fixture-upgrade");
+    f.save();
+    assert_eq!(lookup().0, 409);
+    install_skill(&f);
+    let (code, next) = lookup();
+    assert_eq!(code, 200);
+    assert_ne!(next["release"], old["release"]);
+    cmd["session_id"] = json!("after");
+    assert_eq!(send(&cmd).0, 412);
+    assert!(!f.dir.join("http-logs/after.jsonl").exists());
+    cmd["expected_release_sha256"] = next["release"].clone();
+    let (code, second) = send(&cmd);
+    assert_eq!(code, 200);
+    assert_eq!(second["record"]["release_sha256"], next["release"]);
+    assert_eq!(fs::read(log).unwrap(), first_log);
+    assert_ne!(first["session_id"], second["session_id"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_binding_rejects_revocation_expiry_untrusted_build_and_changed_source_before_dispatch() {
+    let mut f = skill_fixture();
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let lookup = || server.request("GET", "/v1/skill-binding", true, "");
+    let (code, proof) = lookup();
+    assert_eq!(code, 200);
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = proof["release"].clone();
+    cmd["expected_skill_fingerprint"] = proof["fingerprint"].clone();
+    let logs = f.dir.join("http-logs");
+    let blocked = || {
+        assert_eq!(lookup().0, 409);
+        assert_eq!(
+            server.request("POST", "/v1/run", true, &cmd.to_string()).0,
+            503
+        );
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 0);
+    };
+    let req = f.requirements.clone();
+    f.requirements["revoked_manifest_sha256"] = json!([proof["release"]]);
+    f.save();
+    blocked();
+    f.requirements = req.clone();
+    f.requirements
+        .as_object_mut()
+        .unwrap()
+        .remove("build_requirements");
+    f.save();
+    blocked();
+    f.requirements = req;
+    let end = f.manifest["valid_until"].clone();
+    f.manifest["valid_until"] = json!(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 1
+    );
+    f.save();
+    blocked();
+    f.manifest["valid_until"] = end;
+    f.save();
+    assert_eq!(lookup().0, 200);
+    fs::write(f.dir.join("source-closure"), b"modified").unwrap();
+    blocked();
+    // Even two valid signatures over an unrelated closure cannot bind this revision.
+    f.manifest["sequence"] = json!(6);
+    f.manifest["artifacts"].as_array_mut().unwrap().pop();
+    f.profile["artifacts"].as_array_mut().unwrap().pop();
+    let mut trust: Value =
+        serde_json::from_slice(&fs::read(f.dir.join("trust.json")).unwrap()).unwrap();
+    trust["keys"].as_array_mut().unwrap().pop();
+    fs::write(f.dir.join("trust.json"), bytes(&trust)).unwrap();
+    replace_json(&mut f, "source-closure", json!({"format":"changed"}));
+    require_synthetic_builder(&mut f);
+    install_skill(&f);
+    blocked();
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "Requires a built Polaris checkout, Playwright and Chrome"]
+fn skill_binding_polaris_integration() {
+    let root = std::env::var_os("POLARIS_TEST_ROOT")
+        .expect("Set POLARIS_TEST_ROOT to the reviewed Polaris checkout");
+    let f = skill_fixture();
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let ctx = json!({"release":sha256(&bytes(&f.manifest)), "port":server.url.rsplit(':').next().unwrap().parse::<u16>().unwrap(),
+        "dir":PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/completeness")});
+    let result = Command::new("node")
+        .current_dir(root)
+        .args(["--test", "tests/skill-result.browser.cjs"])
+        .env("POLARIS_TEST_FIXTURE", ctx.to_string())
+        .status()
+        .unwrap();
+    assert!(result.success());
 }

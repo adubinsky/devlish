@@ -32,6 +32,8 @@ struct RunRequest {
     input: Box<serde_json::value::RawValue>,
     #[serde(default, deserialize_with = "release_pin")]
     expected_release_sha256: Option<String>,
+    #[serde(default, deserialize_with = "release_pin")]
+    expected_skill_fingerprint: Option<String>,
 }
 
 // Only omission preserves the original unpinned protocol. Explicit null is invalid.
@@ -192,6 +194,12 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
     if !authorized(&request, &state.token) {
         return reply(request, 401, json!({"error":"unauthorized"}));
     }
+    if request.method() == &Method::Get && request.url() == "/v1/skill-binding" {
+        return match VerifiedSession::lookup_skill(&state.profile) {
+            Ok(binding) => reply(request, 200, binding),
+            Err(_) => reply(request, 409, json!({"error":"No current skill binding."})),
+        };
+    }
     if request.method() == &Method::Get && request.url() == "/v1/health" {
         return reply(
             request,
@@ -220,7 +228,12 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
         Ok(command) => command,
         Err(_) => return reply(request, 400, json!({"error":"invalid verified request"})),
     };
-    let admitted = match VerifiedSession::admit(&state.profile, &command.session_id, false) {
+    let admission = if command.expected_skill_fingerprint.is_some() {
+        VerifiedSession::admit_skill(&state.profile, &command.session_id)
+    } else {
+        VerifiedSession::admit(&state.profile, &command.session_id, false)
+    };
+    let admitted = match admission {
         Ok(admitted) => admitted,
         Err(_) => return reply(request, 503, json!({"error":"verified admission rejected"})),
     };
@@ -233,6 +246,15 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             request,
             412,
             json!({"error":"The verified release differs from the requested release."}),
+        );
+    }
+    if command.expected_skill_fingerprint.as_deref() != admitted.skill_fingerprint()
+        || (admitted.skill_fingerprint().is_some() && command.expected_release_sha256.is_none())
+    {
+        return reply(
+            request,
+            412,
+            json!({"error":"The skill or release does not match."}),
         );
     }
     let record = admitted.record();
