@@ -41,6 +41,7 @@ private struct Identity {
             sharedInfo: Data(name.utf8), outputByteCount: 32)
     }
 
+    var builder: Bool { service == "io.dealstar.devlish.checklist.builder" }
     func enroll() throws -> Data {
         if let existing = try read() { return existing.pub }
         guard SecureEnclave.isAvailable,
@@ -48,7 +49,7 @@ private struct Identity {
                   [.privateKeyUsage, .userPresence], nil) else {
             throw Failure("Enrollment requires a Mac with an available Secure Enclave.")
         }
-        try approve("Create a Devlish signing key?", "Create key")
+        try approve(builder ? "Create the dedicated checklist builder key?" : "Create a Devlish signing key?", "Create key")
         let wrap = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: acl)
         let peer = P256.KeyAgreement.PrivateKey()
         let secret = try peer.sharedSecretFromKeyAgreement(with: wrap.publicKey)
@@ -84,10 +85,10 @@ private struct Identity {
         guard let box = try read(), box.pub == expected else {
             throw Failure("Keychain identity missing or different from the trusted key.")
         }
-        try approve(summary, "Sign release")
+        try approve(summary, builder ? "Sign build record" : "Sign release")
         let context = LAContext()
         defer { context.invalidate() }
-        context.localizedReason = "Authorize the Devlish release with \(name)"
+        context.localizedReason = builder ? "Sign the checklist build record" : "Authorize the Devlish release with \(name)"
         let wrap = try SecureEnclave.P256.KeyAgreement.PrivateKey(
             dataRepresentation: box.wrapped, authenticationContext: context)
         let peer = try P256.KeyAgreement.PublicKey(x963Representation: box.peer)
