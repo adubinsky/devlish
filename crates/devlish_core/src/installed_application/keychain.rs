@@ -69,9 +69,129 @@ fn request(
     Err("Use the macOS publisher build from make macos-publisher.".into())
 }
 
+// The checklist builder only attests to the reviewed closure. It never signs a release.
+const BUILDER_SERVICE: &str = "io.dealstar.devlish.checklist.builder";
+const BUILDER_ID: &str = "checklist-builder-1";
+const CLOSURE: &str = "e05dcfb653bfacef91e09cfc5d9a863fe276aef38047b80f7f5cb368b882a2bc";
+
+fn build_statement(dir: &File, kind: &str) -> Result<Value> {
+    let req: Requirements =
+        serde_json::from_slice(&bytes(dir, "requirements.json", MAX_METADATA_BYTES)?)
+            .map_err(msg)?;
+    let expected = req
+        .build_requirements
+        .as_ref()
+        .ok_or("missing operator build requirements")?;
+    let mapping: Value = serde_json::from_str(include_str!(
+        "../../../../docs/skill-contract/check-document-completeness.json"
+    ))
+    .map_err(msg)?;
+    if req.repository != mapping["source"]["repository"]
+        || req.commit != mapping["source"]["commit"]
+        || req.workflow != mapping["catalog"]["id"]
+        || !expected
+            .authorized_builder_keys
+            .iter()
+            .any(|k| k == BUILDER_ID)
+        || req.authorized_release_keys.iter().any(|k| k == BUILDER_ID)
+    {
+        return Err("unexpected builder or checklist identity".into());
+    }
+    let artifacts = child(dir, "artifacts", libc::O_DIRECTORY)?;
+    let digest = |id: &str| bytes(&artifacts, id, MAX_ARTIFACT_BYTES).map(|b| sha256(&b));
+    if digest("source-closure")? != CLOSURE {
+        return Err("unreviewed source closure".into());
+    }
+    let ids = match kind {
+        "toolchain" => ["runtime", "compiler"],
+        "policy" => ["program", "policy"],
+        _ => return Err("unknown build kind".into()),
+    };
+    let mut subjects = Vec::new();
+    for id in ids {
+        subjects.push(json!({"id":id,"sha256":digest(id)?}));
+    }
+    let mut inputs = json!({"workflow":format!("checklist-{kind}")});
+    for name in [
+        "build_definition",
+        "dependencies",
+        "builder_image",
+        "options",
+    ] {
+        inputs[format!("{name}_sha256")] = json!(sha256(&bytes(
+            dir,
+            &format!("{kind}-{name}.json"),
+            MAX_METADATA_BYTES
+        )?));
+    }
+    let checked: devlish_audit::build::BuildInputs =
+        serde_json::from_value(inputs.clone()).map_err(msg)?;
+    if &checked
+        != if kind == "policy" {
+            &expected.policy
+        } else {
+            &expected.toolchain
+        }
+    {
+        return Err("builder inputs differ from operator pins".into());
+    }
+    let now = now()?;
+    if now < req.revocations_valid_from || now >= req.revocations_valid_until {
+        return Err("operator revocation window is not current".into());
+    }
+    Ok(
+        json!({"format":"devlish-build-statement","format_version":1,"repository":req.repository,"commit":req.commit,"release_workflow":req.workflow,"target":req.target,"valid_from":now,"valid_until":req.revocations_valid_until,"kind":kind,"inputs":inputs,"subjects":subjects,"compiler_sha256":if kind=="policy"{Some(digest("compiler")?)}else{None},"source_closure_sha256":CLOSURE}),
+    )
+}
+fn attest(root: &str, kind: &str) -> Result<()> {
+    let dir = open_dir(Path::new(root))?;
+    let statement = build_statement(&dir, kind)?;
+    let raw = serde_json::to_string(&statement).map_err(msg)?;
+    let key: [u8; 32] = request(BUILDER_SERVICE, BUILDER_ID, None, None)?
+        .try_into()
+        .map_err(|_| "bad builder key")?;
+    let trust: Value =
+        serde_json::from_slice(&bytes(&dir, "builder.json", MAX_METADATA_BYTES)?).map_err(msg)?;
+    if trust["id"] != BUILDER_ID
+        || trust["public_key_hex"] != hex(&key)
+        || trust["purposes"] != json!(["build-statement"])
+        || trust["revoked"] != false
+    {
+        return Err("unapproved builder".into());
+    }
+    let summary = format!(
+        "Check Document Completeness · {kind}\nSource a30aef9 · {}\n{}\n{}\nExpires {}",
+        sha256(raw.as_bytes()),
+        statement["subjects"][0],
+        statement["subjects"][1],
+        expiration(statement["valid_until"].as_u64().ok_or("missing expiry")?)?
+    );
+    let message = signing_message(Purpose::BuildStatement, raw.as_bytes());
+    let sig = request(
+        BUILDER_SERVICE,
+        BUILDER_ID,
+        Some(&key),
+        Some((&summary, &message)),
+    )?;
+    println!(
+        "{}",
+        json!({"format":"devlish-build-bundle","format_version":1,"statement":raw,"signature":{"format":"devlish-detached-signature","format_version":1,"purpose":"build-statement","key_id":BUILDER_ID,"algorithm":"ed25519","signature_hex":hex(&sig)}})
+    );
+    Ok(())
+}
+
 pub(crate) fn keychain_command(args: &[String]) -> Result<()> {
     match args {
-        [action, service, id] if action == "enroll" => {
+        [action] if action == "enroll-checklist-builder" => {
+            let public = request(BUILDER_SERVICE, BUILDER_ID, None, None)?;
+            println!(
+                "{}",
+                json!({"id":BUILDER_ID,"public_key_hex":hex(&public),"purposes":["build-statement"],"revoked":false})
+            );
+            Ok(())
+        }
+        [action, root, kind] if action == "attest-checklist" => attest(root, kind),
+        [action, service, id] if action == "enroll" && service != BUILDER_SERVICE => {
             let public = request(service, id, None, None)?;
             println!(
                 "{}",
@@ -121,6 +241,9 @@ pub(super) fn package(args: &[String], manifest: &[u8], m: &Manifest, source: &F
         return Err("usage: pack-application ARTIFACTS --manifest FILE --keychain SERVICE KEY_ID --trust FILE --requirements FILE (--check | --output NEW_DIRECTORY)".into());
     }
     let service = &args[4];
+    if service == BUILDER_SERVICE {
+        return Err("builder cannot authorize releases".into());
+    }
     let id = &args[5];
     let trust = devlish_audit::read_bounded(Path::new(&args[7]), MAX_METADATA_BYTES)?;
     let requirements = devlish_audit::read_bounded(Path::new(&args[9]), MAX_METADATA_BYTES)?;
@@ -204,6 +327,30 @@ mod tests {
         assert!(identity("org.example.release-1").is_ok());
         assert_eq!(expiration(0).unwrap(), "1970-01-01 00:00 UTC");
         assert!(expiration(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn checklist_builder_rejects_wrong_scope_before_key_use() {
+        assert!(
+            keychain_command(&["enroll".into(), BUILDER_SERVICE.into(), BUILDER_ID.into()])
+                .is_err()
+        );
+        assert!(keychain_command(&[
+            "attest-checklist".into(),
+            "missing-directory".into(),
+            "policy".into()
+        ])
+        .is_err());
+        let map: Value = serde_json::from_str(include_str!(
+            "../../../../docs/skill-contract/check-document-completeness.json"
+        ))
+        .unwrap();
+        let closure = json!({"format":"devlish-skill-source-v1",
+          "mapping_sha256":sha256(include_bytes!("../../../../docs/skill-contract/check-document-completeness.json")),
+          "input_sha256":sha256(include_bytes!("../../../../docs/skill-contract/input.schema.json")),
+          "output_sha256":sha256(include_bytes!("../../../../docs/skill-contract/output.schema.json")),
+          "files_sha256":map["source"]["files_sha256"],"catalog_sha256":map["catalog"]["file_sha256"]});
+        assert_eq!(sha256(&serde_json::to_vec(&closure).unwrap()), CLOSURE);
     }
 
     #[test]
