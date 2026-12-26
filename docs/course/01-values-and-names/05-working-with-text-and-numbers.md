@@ -26,18 +26,18 @@ using them.
 ## Example Program
 
 File:
-- [05_text_and_number_helpers.dvl](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/05_text_and_number_helpers.dvl#L1)
+- [05_text_and_number_helpers.dvl](examples/05_text_and_number_helpers.dvl#L1)
 
 ```text
-status_text equals " Pending Review "
-loud_status equals uppercase trim status_text
-quiet_status equals lowercase loud_status
-cleaned_status equals replace " " in quiet_status with "_"
-distance equals absolute value of -4.8
-rounded_distance equals round distance
-Print loud_status
-Print cleaned_status
-Print rounded_distance
+Set status_text to " Pending Review "
+Set loud_status to uppercase of trim of status_text
+Set quiet_status to lowercase of loud_status
+Set cleaned_status to replace " " in quiet_status with "_"
+Set distance to absolute value of -4.8
+Set rounded_distance to round distance
+Show loud_status
+Show cleaned_status
+Show rounded_distance
 ```
 
 ## How To Run It
@@ -48,31 +48,31 @@ Print rounded_distance
 
 ## What Each Line Means
 
-`status_text equals " Pending Review "`
+`Set status_text to " Pending Review "`
 Stores text with extra spaces around it.
 
-`loud_status equals uppercase trim status_text`
+`Set loud_status to uppercase of trim of status_text`
 First removes the extra spaces, then changes the text to all capital letters.
 
-`quiet_status equals lowercase loud_status`
+`Set quiet_status to lowercase of loud_status`
 Changes that capital text into all lowercase letters.
 
-`cleaned_status equals replace " " in quiet_status with "_"`
+`Set cleaned_status to replace " " in quiet_status with "_"`
 Replaces spaces with underscores so the text is easier to use as a label.
 
-`distance equals absolute value of -4.8`
+`Set distance to absolute value of -4.8`
 Turns a negative number into its positive size.
 
-`rounded_distance equals round distance`
+`Set rounded_distance to round distance`
 Rounds the number to the nearest whole number.
 
-`Print loud_status`
+`Show loud_status`
 Shows the uppercase version of the text.
 
-`Print cleaned_status`
+`Show cleaned_status`
 Shows the cleaned label with underscores.
 
-`Print rounded_distance`
+`Show rounded_distance`
 Shows the rounded number.
 
 ## Expected Result
@@ -107,5 +107,5 @@ This lesson shows two very common programming ideas:
 
 ## Related Lessons
 
-- [01-values.md](/Users/admin/code/devlish/docs/course/01-values-and-names/01-values.md#L1)
-- [02-names-and-memory.md](/Users/admin/code/devlish/docs/course/01-values-and-names/02-names-and-memory.md#L1)
+- [01-values.md](01-values.md#L1)
+- [02-names-and-memory.md](02-names-and-memory.md#L1)

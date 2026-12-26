@@ -45,13 +45,13 @@ That reads almost like spoken instructions:
 ## Example Program
 
 File:
-- [08_updating_records.dvl](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/examples/08_updating_records.dvl#L1)
+- [08_updating_records.dvl](examples/08_updating_records.dvl#L1)
 
 ```text
 Set amount of invoice of review_packet to 1300
 Set reviewer of review_packet to "Ada"
-Print amount of invoice of review_packet
-Print reviewer of review_packet
+Show amount of invoice of review_packet
+Show reviewer of review_packet
 ```
 
 ## How To Run It
@@ -70,10 +70,10 @@ Then it stores `1300` in the `amount` field.
 `Set reviewer of review_packet to "Ada"`
 This adds another field to the same outer record.
 
-`Print amount of invoice of review_packet`
+`Show amount of invoice of review_packet`
 This reads back the nested value we just stored.
 
-`Print reviewer of review_packet`
+`Show reviewer of review_packet`
 This reads back the outer record field.
 
 ## Expected Result
@@ -109,7 +109,7 @@ With update operations, they become useful working data.
 ## Try This
 
 1. Add `Set status of invoice of review_packet to "pending"`.
-2. Print `status of invoice of review_packet`.
+2. Show `status of invoice of review_packet`.
 3. Change the amount from `1300` to `1500`.
 4. Add another top-level field such as `priority`.
 
@@ -121,6 +121,6 @@ With update operations, they become useful working data.
 
 ## Related Lessons
 
-- [04-record-keys-values-and-entries.md](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/04-record-keys-values-and-entries.md#L1)
-- [05-changing-lists.md](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/05-changing-lists.md#L1)
-- [06-controlling-loops.md](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/06-controlling-loops.md#L1)
+- [04-record-keys-values-and-entries.md](04-record-keys-values-and-entries.md#L1)
+- [05-changing-lists.md](05-changing-lists.md#L1)
+- [06-controlling-loops.md](06-controlling-loops.md#L1)

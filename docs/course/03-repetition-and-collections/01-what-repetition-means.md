@@ -71,11 +71,11 @@ Devlish can now express a simple loop directly:
 
 ```text
 For each status in approved and pending and rejected:
-  Print status
+  Show status
 ```
 
 Open the example file here:
-- [01_for_each_statuses.dvl](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/examples/01_for_each_statuses.dvl#L1)
+- [01_for_each_statuses.dvl](examples/01_for_each_statuses.dvl#L1)
 
 Run it with:
 

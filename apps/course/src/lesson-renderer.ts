@@ -43,7 +43,7 @@ export function renderLesson(lesson: Lesson, container: HTMLElement): void {
 
     // Only wrap blocks that look like devlish: must contain at least one devlish keyword
     const dvlKeywords =
-      /\b(equals|must contain|must be|must equal|must match|Load|Set|If|Otherwise|For each|While|Until|Print|Fail with|Require|Expect|Import|Define|Return|Try)\b/i;
+      /\b(equals|must contain|must be|must equal|must match|Read|Return|Respond with|HTTP GET|Overwrite|Draw|Defer|Set|If|Otherwise|For each|While|Until|Show|Fail with|Require|Record whether|Import|Respond with|Try|Get|Pause for|Stop loop|Start next iteration)\b/i;
     if (!dvlKeywords.test(source)) return;
 
     // Determine if this block is from an example file (editable) or inline (read-only)
@@ -65,7 +65,7 @@ export function renderLesson(lesson: Lesson, container: HTMLElement): void {
 }
 
 function buildSourceWithFixtures(source: string, _lesson: Lesson): string {
-  // For Load statements that reference fixture files, we cannot actually
+  // For Read statements that reference fixture files, we cannot actually
   // load files in the browser. The source is used as-is since the WASM
   // compile-and-run will handle it. Fixtures are embedded in the manifest
   // for potential future use with a virtual filesystem.

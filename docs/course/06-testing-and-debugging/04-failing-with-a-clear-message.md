@@ -34,17 +34,17 @@ Fail with "Contact email is required"
 
 ## Example File
 
-- [04_failing_with_message.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/04_failing_with_message.dvl#L1)
+- [04_failing_with_message.dvl](examples/04_failing_with_message.dvl#L1)
 
 ## Example Program
 
 ```text
-contact_email equals ""
+Set contact_email to ""
 
-If contact_email is ""
+If contact_email equals ""
   Fail with "Contact email is required"
 
-Print "This line will not run"
+Show "This line will not run"
 ```
 
 ## How To Run It
@@ -58,7 +58,7 @@ Print "This line will not run"
 1. The program stores an empty contact email.
 2. The `If` condition is true.
 3. `Fail with ...` stops the program.
-4. The final `Print` line never runs.
+4. The final `Show` line never runs.
 
 ## Why This Matters
 
@@ -77,6 +77,6 @@ This helps the learner see that:
 
 ## Check Yourself
 
-1. What is the difference between `Print` and `Fail with`?
+1. What is the difference between `Show` and `Fail with`?
 2. Does the program keep running after `Fail with`?
 3. Why is a clear failure message useful?

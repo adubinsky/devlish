@@ -25,74 +25,77 @@ inputs:
 
 # --- Configuration ---
 
-inbox_directory equals inbox_dir
-output_directory equals output_dir
+Set inbox directory to inbox dir
+Set output directory to output dir
 
 # --- Scan Inbox ---
 
 Check if inbox_directory exists as inbox_exists
 
-If inbox_exists equals false:
+If inbox exists equals false:
   Fail with record with "failed" as status and "Inbox directory does not exist" as message
 
 List files in inbox_directory as inbox_entries
-file_count equals count of inbox_entries
+Set file count to count of inbox entries
 
-If file_count equals 0:
-  Respond with record with "completed" as status and 0 as files_processed and "No files found in inbox" as message
+If file count equals 0:
+  Respond with:
+    status: "completed"
+    files processed: 0
+    message: "No files found in inbox"
 
 # --- Process Each File ---
 
-processed_count equals 0
-failed_count equals 0
-receipt_count equals 0
-invoice_count equals 0
-statement_count equals 0
-unknown_count equals 0
+Set processed count to 0
+Set failed count to 0
+Set receipt count to 0
+Set invoice count to 0
+Set statement count to 0
+Set unknown count to 0
 
-For each file_name in inbox_entries:
+For each file name in inbox entries:
 
   # Build full path
-  file_path equals inbox_directory plus "/" plus file_name
+  Set file path to format "{}{}{}" with inbox directory, "/", file name
 
   # Get file metadata
-  Get file info for file_path as file_info
+  Read file information for file_path as file_info
 
   # Classify based on filename patterns
-  classification equals "unknown"
+  Set classification to "unknown"
 
-  If file_name contains "receipt":
-    classification equals "receipt"
-  If file_name contains "invoice":
-    classification equals "invoice"
-  If file_name contains "inv-":
-    classification equals "invoice"
-  If file_name contains "statement":
-    classification equals "statement"
-  If file_name contains "stmt":
-    classification equals "statement"
+  If file name contains "receipt":
+    Set classification to "receipt"
+  If file name contains "invoice":
+    Set classification to "invoice"
+  If file name contains "inv-":
+    Set classification to "invoice"
+  If file name contains "statement":
+    Set classification to "statement"
+  If file name contains "stmt":
+    Set classification to "statement"
 
   # Build destination path: output_dir/2026-07/type/
-  month_folder equals output_directory plus "/2026-07"
-  type_folder equals month_folder plus "/" plus classification
+  Set month folder to format "{}{}" with output directory, "/2026-07"
+  Set type folder to format "{}{}{}" with month folder, "/", classification
 
   # Create the destination directory and copy
   Try:
     Create directory type_folder
-    destination equals type_folder plus "/" plus file_name
+    Set destination to format "{}{}{}" with type folder, "/", file name
     Copy file from file_path to destination
-    processed_count equals processed_count plus 1
+    Increase processed count by 1
 
     If classification equals "receipt":
-      receipt_count equals receipt_count plus 1
+      Increase receipt count by 1
     If classification equals "invoice":
-      invoice_count equals invoice_count plus 1
+      Increase invoice count by 1
     If classification equals "statement":
-      statement_count equals statement_count plus 1
+      Increase statement count by 1
     If classification equals "unknown":
-      unknown_count equals unknown_count plus 1
+      Increase unknown count by 1
   Otherwise:
-    failed_count equals failed_count plus 1
+    Increase failed count by 1
 
 # --- Verify output ---
 
@@ -101,8 +104,17 @@ List files in output_directory as output_folders
 
 # --- Build Summary ---
 
-counts equals record with receipt_count as receipts and invoice_count as invoices and statement_count as statements and unknown_count as unknown
+Create a record named counts:
+  receipts: receipt count
+  invoices: invoice count
+  statements: statement count
+  unknown: unknown count
 
-summary equals record with "completed" as status and processed_count as files_processed and failed_count as files_failed and output_created as output_exists and counts as classifications
+Create a record named summary:
+  status: "completed"
+  files processed: processed count
+  files failed: failed count
+  output exists: output created
+  classifications: counts
 
 Respond with summary

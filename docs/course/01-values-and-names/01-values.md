@@ -24,13 +24,13 @@ values.
 ## First Example
 
 ```text
-invoice_amount equals 1200
-review_needed equals false
-decision_label equals "approved"
+Set invoice_amount to 1200
+Set review_needed to false
+Set decision_label to "approved"
 ```
 
 Open the example file here:
-- [01_values.dvl](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/01_values.dvl#L1)
+- [01_values.dvl](examples/01_values.dvl#L1)
 
 ## Big Idea
 
@@ -49,15 +49,15 @@ In this example:
 
 ## Line By Line
 
-### `invoice_amount equals 1200`
+### `Set invoice_amount to 1200`
 
 This stores a number.
 
-### `review_needed equals false`
+### `Set review_needed to false`
 
 This stores a true-or-false value.
 
-### `decision_label equals "approved"`
+### `Set decision_label to "approved"`
 
 This stores text.
 

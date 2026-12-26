@@ -1,7 +1,10 @@
 # Lesson 5.3 example: the same pattern in finance
 
 # Compute a domain decision, then route it to the finance queue.
-total_amount equals 1800
-manual_review equals false
-manual_review equals true if total_amount >= 1000
-Route manual_review to finance_expense_queue
+Set total amount to 1800
+Set manual review to false
+If total amount is at least 1000:
+  Set manual review to true
+Respond with:
+  queue: "finance_expense_queue"
+  value: manual_review

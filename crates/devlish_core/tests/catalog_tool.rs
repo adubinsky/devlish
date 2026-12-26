@@ -143,7 +143,7 @@ fn declaration_requires_exact_catalog_id_even_without_governed_host() {
         "Permissions:\n  Run catalog tool \"PUBLIC-GREP\"\n\n",
     ] {
         let source = format!(
-            "{permission}Ask \"Request?\" as tool_request\nRun catalog tool tool_request as result"
+            "{permission}Get tool_request from the caller with prompt \"Request?\"\nRun catalog tool tool_request as result"
         );
         let mut host = Host::default();
         let error = Vm::new(compile(&source), json!({"tool_request":request()}))
@@ -154,7 +154,7 @@ fn declaration_requires_exact_catalog_id_even_without_governed_host() {
         assert!(host.tools.is_empty());
     }
     let mut host = Host::default();
-    let source="Permissions:\n  Run catalog tools\n\nAsk \"Request?\" as tool_request\nRun catalog tool tool_request as result";
+    let source="Permissions:\n  Run catalog tools\n\nGet tool_request from the caller with prompt \"Request?\"\nRun catalog tool tool_request as result";
     Vm::new(compile(source), json!({"tool_request":request()}))
         .unwrap()
         .run(&mut host)
@@ -253,7 +253,7 @@ fn malformed_request_transport_is_bounded_before_adapter_dispatch() {
 fn local_runner_rejects_names_absent_from_its_search_directories() {
     use std::{fs, process::Command};
     let path = std::env::temp_dir().join(format!("devlish-no-tool-{}.dvl", std::process::id()));
-    fs::write(&path, "Permissions:\n  Run catalog tools\n\nrequest equals record with \"public-grep\" as tool_id and list of \"--version\" as arguments\nRun catalog tool request as result").unwrap();
+    fs::write(&path, "Permissions:\n  Run catalog tools\n\nCreate a record named request:\n  tool_id: \"public-grep\"\n  arguments: list of \"--version\"\nRun catalog tool request as result").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_devlish-core"))
         .env_remove("DEVLISH_VERIFIED_PROFILE")
         .args(["run", path.to_str().unwrap()])
@@ -403,8 +403,8 @@ fn inline_request_and_module_symbols_keep_request_and_result_names_distinct() {
     let directory =
         std::env::temp_dir().join(format!("devlish-tool-module-{}", std::process::id()));
     fs::create_dir(&directory).unwrap();
-    fs::write(directory.join("toolmod.dvl"), "args equals list of \"keep as literal\"\nRun catalog tool record with \"public-grep\" as tool_id and args as arguments as tool_result").unwrap();
-    let source = "Permissions:\n  Run catalog tool \"public-grep\"\n\nUse the toolmod module.\nargs equals \"shadow\"\ntool_result equals \"shadow\"\nRespond with toolmod's tool_result";
+    fs::write(directory.join("toolmod.dvl"), "Set args to list of \"keep as literal\"\nRun catalog tool record with \"public-grep\" as tool_id and args as arguments as tool_result").unwrap();
+    let source = "Permissions:\n  Run catalog tool \"public-grep\"\n\nUse the toolmod module.\nSet args to \"shadow\"\nSet tool_result to \"shadow\"\nRespond with toolmod's tool_result";
     let compiled = compile_source_to_json(
         source,
         CompileOptions {
@@ -449,7 +449,7 @@ fn nonzero_exit_is_recorded_but_never_acknowledged_as_success() {
 
 #[test]
 fn tool_budget_and_recording_failure_cannot_be_bypassed_with_try() {
-    let source="Permissions:\n  Run catalog tools\n\nAsk \"Request?\" as tool_request\nTry:\n  Run catalog tool tool_request as result\nOtherwise:\n  ignored equals 1\nTry:\n  Run catalog tool tool_request as retry\nOtherwise:\n  ignored equals 2";
+    let source="Permissions:\n  Run catalog tools\n\nGet tool_request from the caller with prompt \"Request?\"\nTry:\n  Run catalog tool tool_request as result\nOtherwise:\n  Set ignored to 1\nTry:\n  Run catalog tool tool_request as retry\nOtherwise:\n  Set ignored to 2";
     for fail_at in [Some(0), Some(1), None] {
         let mut host = Host::default();
         let mut records = Records {

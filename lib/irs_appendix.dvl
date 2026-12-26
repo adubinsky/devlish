@@ -23,20 +23,31 @@ Download the url at appendix url to "/tmp/irs_appendix_download.xlsx"
 # Read all rows from the first sheet
 Read XLSX rows from "/tmp/irs_appendix_download.xlsx" as all rows
 
-row count equals count of all rows
+Set row count to count of all rows
 
 # If a FIPS lookup was requested, search for it
 If lookup fips is present:
-  found match equals false
+  Set found match to false
   For each row in all rows:
-    county fips value equals county_fips of row
+    Set county fips value to county fips of row
     If county fips value is present:
       If county fips value equals lookup fips:
-        found match equals true
-        Respond with record with true as found and lookup fips as county fips and row as entry and notice as notice
+        Set found match to true
+        Respond with:
+          found: true
+          county fips: lookup fips
+          entry: row
+          notice: notice
 
   If found match equals false:
-    Respond with record with false as found and lookup fips as county fips and notice as notice
+    Respond with:
+      found: false
+      county fips: lookup fips
+      notice: notice
 
 # No lookup requested, return summary
-Respond with record with "loaded" as status and appendix url as source and notice as notice and row count as row count
+Respond with:
+  status: "loaded"
+  source: appendix url
+  notice: notice
+  row count: row count

@@ -4,13 +4,18 @@ Unquoted Devlish names are normalized. Use quoted field names to preserve the
 case of an external API's JSON keys, both in record literals and field reads:
 
 ```devlish
-address equals record with "US" as "regionCode" and list of "1600 Amphitheatre Parkway, Mountain View, CA 94043" as "addressLines"
-payload equals record with address as address
+Create a record named address:
+  "regionCode": "US"
+  "addressLines": list of "1600 Amphitheatre Parkway, Mountain View, CA 94043"
+Create a record named payload:
+  address: address
 Post to "https://addressvalidation.googleapis.com/v1:validateAddress" with payload as validation
-result equals result of body of validation
-verdict equals verdict of result
-complete equals "addressComplete" of verdict
-shape equals record with "boolean" as "addressComplete" and "text" as "validationGranularity"
+Set result to result of body of validation
+Set verdict to verdict of result
+Set complete to "addressComplete" of verdict
+Create a record named shape:
+  "addressComplete": "boolean"
+  "validationGranularity": "text"
 Require verdict matches shape shape
 ```
 

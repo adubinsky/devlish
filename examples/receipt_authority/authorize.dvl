@@ -2,61 +2,121 @@ Rule:
   id: audit.authorize_terminal_receipt
   version: 1.1.0
 
-Ask "Which operation is requested?" as effect
-Ask "What does the caller request?" as request
-Ask "What state did the authority independently supply?" as authority
+Get effect from the caller with prompt "Which operation is requested?"
+Get request from the caller with prompt "What does the caller request?"
+Get authority from the caller with prompt "What state did the authority independently supply?"
 
 # This policy never authenticates JSON. Only the protected host may supply authority.
 If effect is not "issue_audit_receipt" and effect is not "prepare_audit_receipt":
-  Respond with record with false as allow and "Only audit receipt issuance is permitted." as reason
+  Respond with:
+    allow: false
+    reason: "Only audit receipt issuance is permitted."
 
-request_shape equals record with "text" as tenant_id and "text" as session_id and "text" as release_sha256 and "text" as receipt_sha256 and "text" as key_id and "text" as purpose and "text" as kind
-If not request matches shape request_shape:
-  Respond with record with false as allow and "The signing request is malformed." as reason
-request_fields equals keys of request
-If count of request_fields is not 7:
-  Respond with record with false as allow and "The signing request contains unauthorized fields." as reason
+Create a record named request shape:
+  tenant id: "text"
+  session id: "text"
+  release sha256: "text"
+  receipt sha256: "text"
+  key id: "text"
+  purpose: "text"
+  kind: "text"
+If not request matches shape request shape:
+  Respond with:
+    allow: false
+    reason: "The signing request is malformed."
+Set request fields to keys of request
+If count of request fields is not 7:
+  Respond with:
+    allow: false
+    reason: "The signing request contains unauthorized fields."
 
-state_shape equals record with "text" as tenant_id and "text" as session_id and "text" as release_sha256 and "text" as receipt_sha256 and "text" as key_id and "boolean" as key_active and "boolean" as signer_available and "boolean" as terminal_ready and "text" as reservation_state and "text" as evidence_source and "text" as assurance_profile
-If not authority matches shape state_shape:
-  Respond with record with false as allow and "Independent authority state is required." as reason
-state_fields equals keys of authority
-If count of state_fields is not 11:
-  Respond with record with false as allow and "The authority state has an unsupported format." as reason
+Create a record named state shape:
+  tenant id: "text"
+  session id: "text"
+  release sha256: "text"
+  receipt sha256: "text"
+  key id: "text"
+  key active: "boolean"
+  signer available: "boolean"
+  terminal ready: "boolean"
+  reservation state: "text"
+  evidence source: "text"
+  assurance profile: "text"
+If not authority matches shape state shape:
+  Respond with:
+    allow: false
+    reason: "Independent authority state is required."
+Set state fields to keys of authority
+If count of state fields is not 11:
+  Respond with:
+    allow: false
+    reason: "The authority state has an unsupported format."
 
 If purpose of request is not "audit-receipt":
-  Respond with record with false as allow and "Release signing and receipt signing are separate roles." as reason
+  Respond with:
+    allow: false
+    reason: "Release signing and receipt signing are separate roles."
 If kind of request is not "terminal":
-  Respond with record with false as allow and "This policy only authorizes terminal receipts." as reason
-If signer_available of authority is not true:
-  Respond with record with false as allow and "The signing authority is unavailable." as reason
-If key_active of authority is not true:
-  Respond with record with false as allow and "The selected receipt key is inactive or revoked." as reason
-If terminal_ready of authority is not true:
-  Respond with record with false as allow and "Paused or incomplete history cannot receive a terminal receipt." as reason
+  Respond with:
+    allow: false
+    reason: "This policy only authorizes terminal receipts."
+If signer available of authority is not true:
+  Respond with:
+    allow: false
+    reason: "The signing authority is unavailable."
+If key active of authority is not true:
+  Respond with:
+    allow: false
+    reason: "The selected receipt key is inactive or revoked."
+If terminal ready of authority is not true:
+  Respond with:
+    allow: false
+    reason: "Paused or incomplete history cannot receive a terminal receipt."
 If effect equals "prepare_audit_receipt":
-  If reservation_state of authority is not "prepared":
-    Respond with record with false as allow and "Preflight requires independently prepared receipt bytes." as reason
+  If reservation state of authority is not "prepared":
+    Respond with:
+      allow: false
+      reason: "Preflight requires independently prepared receipt bytes."
 If effect equals "issue_audit_receipt":
-  If reservation_state of authority is not "reserved":
-    Respond with record with false as allow and "Issuance requires an unconsumed exclusive reservation." as reason
-If evidence_source of authority is not "verified-history":
-  Respond with record with false as allow and "Caller-provided history is not signing authority." as reason
-If assurance_profile of authority is not "recorded-history":
-  Respond with record with false as allow and "This policy cannot authorize claims of proven execution." as reason
+  If reservation state of authority is not "reserved":
+    Respond with:
+      allow: false
+      reason: "Issuance requires an unconsumed exclusive reservation."
+If evidence source of authority is not "verified-history":
+  Respond with:
+    allow: false
+    reason: "Caller-provided history is not signing authority."
+If assurance profile of authority is not "recorded-history":
+  Respond with:
+    allow: false
+    reason: "This policy cannot authorize claims of proven execution."
 
-If tenant_id of request is not tenant_id of authority:
-  Respond with record with false as allow and "The request belongs to a different tenant." as reason
-If session_id of request is not session_id of authority:
-  Respond with record with false as allow and "The request belongs to a different session." as reason
-If release_sha256 of request is not release_sha256 of authority:
-  Respond with record with false as allow and "The request names a different release." as reason
-If receipt_sha256 of request is not receipt_sha256 of authority:
-  Respond with record with false as allow and "The request differs from the authority-prepared receipt." as reason
-If key_id of request is not key_id of authority:
-  Respond with record with false as allow and "The request selects an unauthorized signing key." as reason
+If tenant id of request is not tenant id of authority:
+  Respond with:
+    allow: false
+    reason: "The request belongs to a different tenant."
+If session id of request is not session id of authority:
+  Respond with:
+    allow: false
+    reason: "The request belongs to a different session."
+If release sha256 of request is not release sha256 of authority:
+  Respond with:
+    allow: false
+    reason: "The request names a different release."
+If receipt sha256 of request is not receipt sha256 of authority:
+  Respond with:
+    allow: false
+    reason: "The request differs from the authority-prepared receipt."
+If key id of request is not key id of authority:
+  Respond with:
+    allow: false
+    reason: "The request selects an unauthorized signing key."
 
 If effect equals "prepare_audit_receipt":
-  Respond with record with true as allow and "The prepared receipt matches authority state; exclusive reservation and final approval are still required." as reason
+  Respond with:
+    allow: true
+    reason: "The prepared receipt matches authority state; exclusive reservation and final approval are still required."
 
-Respond with record with true as allow and "The reserved terminal receipt matches the authority state; signing records history without proving execution." as reason
+Respond with:
+  allow: true
+  reason: "The reserved terminal receipt matches the authority state; signing records history without proving execution."

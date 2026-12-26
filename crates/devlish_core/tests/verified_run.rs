@@ -58,7 +58,7 @@ impl Fixture {
             .unwrap()
             .into_bytes()
         };
-        let policy = compile("Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with record with true as allow and \"Synthetic test permission\" as reason");
+        let policy = compile("Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Synthetic test permission\"");
         let program = compile("Respond with \"verified success\"");
         fs::write(dir.join("policy"), &policy).unwrap();
         fs::write(dir.join("program"), &program).unwrap();
@@ -294,13 +294,13 @@ fn replace_compiled(f: &mut Fixture, id: &str, source: &str) {
 fn verified_loop_control_does_not_recover_failures_outside_try() {
     for loop_header in [
         "While n is less than 2",
-        "Until n is 2",
+        "Until n equals 2",
         "For each item in list of 1, 2",
     ] {
-        for control in ["n equals n", "Break", "Continue"] {
+        for control in ["Set n to n", "Stop loop", "Start next iteration"] {
             let mut f = Fixture::new();
             let source = format!(
-                "n equals 0\n{loop_header}:\n  n equals n plus 1\n  Try:\n    {control}\n  Otherwise:\n    Respond with \"stale recovery\"\nFail with \"outside recovery\""
+                "Set n to 0\n{loop_header}:\n  Set n to n plus 1\n  Try:\n    {control}\n  Otherwise:\n    Respond with \"stale recovery\"\nFail with \"outside recovery\""
             );
             replace_compiled(&mut f, "program", &source);
             let result = f.run();
@@ -329,7 +329,7 @@ fn verified_failures_and_fallback_results_do_not_disclose_program_data() {
     let marker = "SYNTHETIC_NPPI_000_12_3456";
     for source in [
         format!("Fail with \"{marker}\""),
-        format!("secret equals \"{marker}\""),
+        format!("Set secret to \"{marker}\""),
     ] {
         let mut f = Fixture::new();
         replace_compiled(&mut f, "program", &source);
@@ -344,7 +344,7 @@ fn verified_failures_and_fallback_results_do_not_disclose_program_data() {
 fn policy_denial_reason_cannot_leak_synthetic_nppi_to_logs_or_cli() {
     let marker = "SYNTHETIC_NPPI_000_12_3456";
     let mut f = Fixture::new();
-    replace_compiled(&mut f,"policy",&format!("Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with record with false as allow and \"{marker}\" as reason"));
+    replace_compiled(&mut f,"policy",&format!("Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with:\n  allow: false\n  reason: \"{marker}\""));
     replace_compiled(&mut f, "program", &format!("Respond with \"{marker}\""));
     let result = f.run();
     assert!(!result.status.success());
@@ -385,7 +385,7 @@ fn signed_permissions_limit_effects_even_when_devlish_policy_allows_them() {
 #[test]
 fn signed_instruction_budget_stops_nonterminating_program() {
     let mut f = Fixture::new();
-    replace_compiled(&mut f, "program", "While true:\n  x equals 1");
+    replace_compiled(&mut f, "program", "While true:\n  Set x to 1");
     replace_json(
         &mut f,
         "permissions",
@@ -724,7 +724,7 @@ fn verified_model_calls_cannot_fall_back_to_mutable_user_routing() {
     listener.set_nonblocking(true).unwrap();
     let mut f = Fixture::new();
     permit_model(&mut f, Some(model_route()));
-    replace_compiled(&mut f,"program","Permissions:\n  Call language models\nAsk the model \"synthetic/other-model\" with \"public\" expecting json as plan");
+    replace_compiled(&mut f,"program","Permissions:\n  Call language models\nSend \"public\" to the model \"synthetic/other-model\" expecting JSON and save as plan");
     f.profile["allow_raw_evidence"] = json!(true);
     f.save();
     fs::write(f.dir.join("untrusted.toml"),format!("default_provider = \"ollama\"\ndefault_model = \"synthetic/other-model\"\n[ollama]\nbase_url = \"http://{}\"\n",listener.local_addr().unwrap())).unwrap();
@@ -1124,7 +1124,7 @@ fn verified_http_authentication_schema_and_duplicate_sessions_fail_closed() {
 #[test]
 fn verified_http_denial_discards_buffered_output_and_private_errors() {
     let mut f = Fixture::new();
-    replace_compiled(&mut f, "policy", "Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with record with false as allow and \"synthetic-private-reason\" as reason");
+    replace_compiled(&mut f, "policy", "Rule:\n  id: test.verified\n  version: 1.0.0\nRespond with:\n  allow: false\n  reason: \"synthetic-private-reason\"");
     let server = VerifiedServer::start(&f);
     let (status, result) = server.request(
         "POST",
@@ -1202,7 +1202,7 @@ fn verified_http_startup_rejects_unsafe_binding_storage_and_missing_authenticati
 fn signed_effect_budget_denial_replays_without_live_effects() {
     let mut f = Fixture::new();
     f.profile["allow_raw_evidence"] = json!(true);
-    replace_compiled(&mut f, "program", "Get the current time as first\nGet the current time as second\nRespond with \"verified success\"");
+    replace_compiled(&mut f, "program", "Read the current unix time as first\nRead the current unix time as second\nRespond with \"verified success\"");
     replace_json(
         &mut f,
         "tool-catalog",
@@ -1624,7 +1624,7 @@ fn active_session_cannot_start_another_effect_after_authority_expires() {
     replace_compiled(
         &mut f,
         "program",
-        "Get the current time as first\nTry:\n  Respond with \"public\"\nOtherwise:\n  caught equals true\nRespond with \"retry\"",
+        "Read the current unix time as first\nTry:\n  Respond with \"public\"\nOtherwise:\n  Set caught to true\nRespond with \"retry\"",
     );
     replace_json(
         &mut f,

@@ -93,19 +93,19 @@
     ],
     "description": "Stop execution with an error message"
   },
-  "Expect": {
-    "prefix": ["expect", "Expect"],
+  "Record whether": {
+    "prefix": ["record whether", "Record whether"],
     "body": [
-      "Expect ${1:variable} equals ${2:expected}"
+      "Record whether ${1:variable} equals ${2:expected} as \"${3:test-id}\""
     ],
     "description": "Assert a value in tests"
   },
-  "Load": {
-    "prefix": ["load", "Load"],
+  "Read text": {
+    "prefix": ["readtext", "Read text"],
     "body": [
-      "Load ${1:path} as ${2:Name}"
+      "Read text from \"${1:path}\" as ${2:Name}"
     ],
-    "description": "Load a file as a named module"
+    "description": "Read a text file"
   },
   "Import": {
     "prefix": ["import", "Import"],
@@ -114,19 +114,19 @@
     ],
     "description": "Import another Devlish file"
   },
-  "Checkpoint": {
-    "prefix": ["checkpoint", "Checkpoint"],
+  "Pause for": {
+    "prefix": ["pause for", "Pause for"],
     "body": [
-      "Checkpoint \"${1:label}\""
+      "Pause for \"${1:label}\""
     ],
     "description": "Save a named checkpoint"
   },
-  "Print": {
-    "prefix": ["print", "Print"],
+  "Show": {
+    "prefix": ["show", "Show"],
     "body": [
-      "Print ${1:value}"
+      "Show ${1:value}"
     ],
-    "description": "Print a value to output"
+    "description": "Show a value to output"
   },
   "Set": {
     "prefix": ["set", "Set"],
@@ -138,7 +138,8 @@
   "Record": {
     "prefix": ["record"],
     "body": [
-      "record with ${1:key} as ${2:value} and ${3:key2} as ${4:value2}"
+      "Create a record named ${1:name}:",
+      "  ${2:field}: ${3:value}"
     ],
     "description": "Create a record with key-value pairs"
   },
@@ -150,10 +151,17 @@
     "description": "Validate a field with a constraint"
   },
   "Conditional assignment": {
-    "prefix": ["equals if"],
+    "prefix": ["set if"],
     "body": [
-      "${1:name} equals ${2:value} if ${3:condition}"
+      "If ${1:condition}:",
+      "  Set ${2:name} to ${3:value}"
     ],
     "description": "Assign a value conditionally"
-  }
+  },
+  "Return": {"prefix": "Return", "body": ["Return ${1:value}"], "description": "End this method and give its caller a value."},
+  "Overwrite": {"prefix": "Overwrite", "body": ["Overwrite ${1:text} to file \"${2:path}\""], "description": "Replace the contents of a file."},
+  "Read the current": {"prefix": "Read the current", "body": ["Read the current ISO time as ${1:now}"], "description": "Read the clock."},
+  "Draw": {"prefix": "Draw", "body": ["Draw a random number between 1 and 6 as ${1:roll}"], "description": "Draw a number from a range."},
+  "Defer": {"prefix": "Defer", "body": ["Defer to the operator's default decision because \"${1:reason}\""], "description": "Leave the policy decision to the operator."},
+  "Find the first match for": {"prefix": "Find the first match for", "body": ["Find the first match for entry in ${1:rows} where ${2:status of entry equals true} and save as ${3:result}"], "description": "Save the first matching item."}
 }

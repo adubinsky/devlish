@@ -473,7 +473,7 @@ fn final_devlish_denial_after_preflight_never_calls_backend() {
     let mut f = Fixture::new();
     let source = include_str!("../../../examples/receipt_authority/authorize.dvl").replace(
         "# This policy never authenticates JSON.",
-        "If effect equals \"issue_audit_receipt\":\n  Respond with record with false as allow and \"Operator final veto.\" as reason\n\n# This policy never authenticates JSON.",
+        "If effect equals \"issue_audit_receipt\":\n  Respond with:\n    allow: false\n    reason: \"Operator final veto.\"\n\n# This policy never authenticates JSON.",
     );
     f.policy = compile_source_to_json(
         &source,

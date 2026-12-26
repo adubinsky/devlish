@@ -1,6 +1,8 @@
 # Devlish Documentation
 
-Last updated: 2026-10-25
+Read the [design charter](DESIGN_CHARTER.md) before proposing a language change. See the [upgrade guide](UPGRADING.md) for the vocabulary changes and release checks.
+
+Last updated: 2026-10-26
 Status: Current documentation index.
 
 ## Current build order

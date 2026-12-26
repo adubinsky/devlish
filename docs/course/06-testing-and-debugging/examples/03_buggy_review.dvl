@@ -1,7 +1,8 @@
 # Lesson 6.3 example: buggy threshold
 
 # This limit is intentionally too low for the lesson.
-invoice_amount equals 900
-review_limit equals 500
-needs_review equals false
-needs_review equals true if invoice_amount >= review_limit
+Set invoice amount to 900
+Set review limit to 500
+Set needs review to false
+If invoice amount is at least review limit:
+  Set needs review to true

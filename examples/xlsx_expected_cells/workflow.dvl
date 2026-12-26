@@ -1,13 +1,13 @@
-Read XLSX cell "Summary!B2" as site name
-Expect site_name equals "Solar Site Alpha" as "site-name"
+Read cell "B2" from worksheet "Summary" as site name
+Record whether site name equals "Solar Site Alpha" as "site-name"
 
-Read XLSX cell "Summary!B4" as credit value
-Expect credit_value equals 250000 as "credit-value"
+Read cell "B4" from worksheet "Summary" as credit value
+Record whether credit value equals 250000 as "credit-value"
 
-Read XLSX cell "Inputs!C8" as domestic content value
-Expect domestic_content_value is present as "domestic-content-present"
+Read cell "C8" from worksheet "Inputs" as domestic content value
+Record whether domestic content value is present as "domestic-content-present"
 
-Read XLSX cell "Inputs!C9" as error check
-Expect error_check is not spreadsheet error as "no-error-value"
+Read cell "C9" from worksheet "Inputs" as error check
+Record whether error check is not spreadsheet error as "no-error-value"
 
 Export assertions to assertion report path

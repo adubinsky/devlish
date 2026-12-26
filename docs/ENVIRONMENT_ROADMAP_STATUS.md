@@ -11,7 +11,7 @@ Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server
 - MCP `compile` / `run` / `lint` call the shared service
 
 ### Outbound LLM harness (Jira DEVL-208)
-- English: `Ask the model with <prompt> as <name>` (+ optional model string, `expecting json`)
+- English: `Send <prompt> to the model and save as <name>` (+ optional model string, `expecting json`)
 - Permission: `Call language models`
 - VM opcode `LLM_COMPLETE` + `HostEffects::llm_complete`
 - Crate `crates/devlish_llm` — Anthropic / OpenAI / OpenRouter / Ollama + `~/.devlish/config.toml`
@@ -31,9 +31,9 @@ Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server
 - Debug: HTTP body previews, LLM prompt sizes, VM instruction events
 
 ### Language Tier-0 partial (DEVL-138 / DEVL-139)
-- `Get the current time as <name>` → `CLOCK_NOW` (journaled)
+- `Read the current unix time as <name>` → `CLOCK_NOW` (journaled)
 - `Draw a random number [between low and high] as <name>` → `RANDOM_DRAW` (journaled)
-- Permissions: `Clock`, `Randomness`
+- Permissions: `Current time`, `Randomness`
 
 ## Remaining language cut
 
@@ -52,4 +52,4 @@ Last updated: 2026-09-20. Build order as of 2026-10-25 is the application server
 
 ## Example
 
-`examples/outbound_classify/` — classify a support note via `Ask the model`.
+`examples/outbound_classify/` — classify a support note via `Send prompt to the model`.

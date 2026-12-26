@@ -46,12 +46,12 @@ The current beginner-facing baseline includes:
 - record field requirements and schema-like shape checks
 - expanded validation phrases such as `must equal`, `must contain`,
   `must match`, `must be present`, `must be missing`, and `must be one of`
-- `For each`, `While`, `Until`, `Break`, and `Continue`
+- `For each`, `While`, `Until`, `Stop loop`, and `Start next iteration`
 - recoverable `Try` / `Otherwise`, `Fail with`, and `Require`
-- `Expect` assertions for test runs
+- `Record whether` to capture test results
 - `Import` for sharing workflow files, including project `lib/` imports when
   `devlish.toml` is present, plus duplicate import/name-collision diagnostics
-- `Checkpoint` for resumable human or LLM review points
+- `Pause for` to stop a run and return its review context
 - file effects including text output, explicit overwrite and append writes,
   JSON/CSV reads, CSV export, plus PDF, DOCX, and XLSX reads
 - one-line and multi-line input helpers

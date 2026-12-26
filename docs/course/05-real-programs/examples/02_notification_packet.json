@@ -1,0 +1,4 @@
+{
+  "review_mailbox": "approvals_team",
+  "claims_queue": "claims_review_queue"
+}

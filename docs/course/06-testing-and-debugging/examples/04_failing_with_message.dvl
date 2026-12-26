@@ -1,10 +1,10 @@
 # Lesson 6.4 example: stop with a clear message
 
-contact_email equals ""
+Set contact email to ""
 
 # Fail ends the program immediately with the supplied message.
-If contact_email is ""
+If contact email equals ""
   Fail with "Contact email is required"
 
 # This line demonstrates that execution stops after Fail.
-Print "This line will not run"
+Show "This line will not run"

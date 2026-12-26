@@ -9,6 +9,7 @@ pub mod integrity;
 pub mod local_tools;
 pub mod logutil;
 pub mod policy_log;
+mod procedure;
 
 #[cfg(feature = "native")]
 pub mod receipt_issuer;
@@ -212,7 +213,6 @@ enum StatementKind {
     SetField {
         target: Expression,
         value: Expression,
-        condition: Option<Expression>,
     },
     Append {
         value: Expression,
@@ -222,40 +222,14 @@ enum StatementKind {
         source: String,
         store_as: String,
     },
-    ConditionalAssignment {
-        target: String,
-        value: Expression,
-        condition: Expression,
-    },
-    Bind {
-        source_name: String,
-        target_name: String,
-        kind: String,
-    },
     Definition {
         name: String,
         definition: String,
-    },
-    Load {
-        path: Option<String>,
-        alias: Option<String>,
-    },
-    Extract {
-        target: String,
-        store_as: String,
     },
     Validate {
         target: Expression,
         rule: ValidateRule,
         value: Option<Expression>,
-    },
-    DocumentRequirement {
-        verb: String,
-        target: String,
-    },
-    Route {
-        source: Expression,
-        destination: Expression,
     },
     ServiceCall {
         service: String,
@@ -281,6 +255,9 @@ enum StatementKind {
         trigger_type: String,
         params: Vec<(String, String)>,
     },
+    MethodReturn {
+        value: Expression,
+    },
     RespondWith {
         value: Expression,
     },
@@ -303,7 +280,7 @@ enum StatementKind {
         prompt: Expression,
         context_key: Option<String>,
     },
-    /// Outbound LLM call: `Ask the model with <prompt> as <dest>`
+    /// Outbound LLM call: `Send <prompt> to the model and save as <dest>`
     LlmComplete {
         prompt: Expression,
         dest: String,
@@ -316,7 +293,7 @@ enum StatementKind {
         request: Expression,
         dest: String,
     },
-    /// Journaled wall clock: `Get the current time as <dest>`
+    /// Journaled wall clock: `Read the current unix time as <dest>`
     ClockNow {
         dest: String,
         clock_kind: String,
@@ -385,7 +362,6 @@ enum FileWriteMode {
     Csv,
     Export,
     Overwrite,
-    Write,
 }
 
 impl FileWriteMode {
@@ -395,7 +371,6 @@ impl FileWriteMode {
             Self::Csv => "csv",
             Self::Export => "export",
             Self::Overwrite => "overwrite",
-            Self::Write => "write",
         }
     }
 }
@@ -558,7 +533,7 @@ enum ComprehensionKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BinaryOperator {
-    Add,
+    NumericAdd,
     Subtract,
     Multiply,
     Divide,
@@ -570,14 +545,12 @@ enum BinaryOperator {
     BitXor,
     ShiftLeft,
     ShiftRight,
-    And,
-    Or,
 }
 
 impl BinaryOperator {
     fn opcode(self) -> &'static str {
         match self {
-            Self::Add => "ADD",
+            Self::NumericAdd => "NUMERIC_ADD",
             Self::Subtract => "SUB",
             Self::Multiply => "MUL",
             Self::Divide => "DIV",
@@ -589,8 +562,6 @@ impl BinaryOperator {
             Self::BitXor => "BXOR",
             Self::ShiftLeft => "SHL",
             Self::ShiftRight => "SHR",
-            Self::And => "AND",
-            Self::Or => "OR",
         }
     }
 }
@@ -653,6 +624,9 @@ pub struct BytecodePackage {
 
 #[derive(Debug, Clone, Default)]
 struct ProgramManifest {
+    skill: Option<String>,
+    purpose: Vec<String>,
+    results: Vec<String>,
     permissions: Vec<ManifestPermission>,
     boundaries: Vec<String>,
     callers: Vec<String>,
@@ -706,6 +680,7 @@ impl ProgramManifest {
             && self.callers.is_empty()
             && self.rule.is_none()
             && self.inputs.is_empty()
+            && self.skill.is_none()
     }
 
     fn to_value(&self) -> Value {
@@ -729,6 +704,9 @@ impl ProgramManifest {
         obj.insert("boundaries".to_string(), Value::Array(boundaries));
         obj.insert("callers".to_string(), Value::Array(callers));
         obj.insert("inputs".to_string(), Value::Array(inputs));
+        if let Some(skill) = &self.skill {
+            obj.insert("skill".into(),json!({"name":skill,"purpose":self.purpose,"results":self.results,"inputs":self.inputs}));
+        }
         if let Some(ref rule) = self.rule {
             obj.insert("rule".to_string(), rule.to_value());
         }
@@ -798,6 +776,7 @@ pub fn compile_source(
                     }
                 }
                 let visible = filtered_exports(&module_exports, &direct_uses);
+                check_exits(&method.body, true)?;
                 resolve_qualified_refs(&mut method.body, &visible)?;
                 if let Some(return_value) = &mut method.return_value {
                     resolve_qualified_refs_in_expression(
@@ -1413,13 +1392,9 @@ fn rename_symbols_in_statement(statement: &mut Statement, rename: &HashMap<Strin
         | StatementKind::ReadPdfText { target, .. }
         | StatementKind::ReadDocxText { target, .. }
         | StatementKind::ReadStdin { target }
-        | StatementKind::ConditionalAssignment { target, .. }
         | StatementKind::Append { target, .. } => rename_string(target),
         StatementKind::ForEach { item, .. } => rename_string(item),
-        StatementKind::Pop { store_as, .. } | StatementKind::Extract { store_as, .. } => {
-            rename_string(store_as)
-        }
-        StatementKind::Bind { target_name, .. } => rename_string(target_name),
+        StatementKind::Pop { store_as, .. } => rename_string(store_as),
         StatementKind::RunTool { dest, .. }
         | StatementKind::HttpRequest { dest, .. }
         | StatementKind::XlsxReadRows { dest, .. }
@@ -1427,15 +1402,6 @@ fn rename_symbols_in_statement(statement: &mut Statement, rename: &HashMap<Strin
         | StatementKind::FileStat { dest, .. }
         | StatementKind::FileList { dest, .. }
         | StatementKind::FileGlob { dest, .. } => rename_string(dest),
-        StatementKind::Load { path, alias } => {
-            let current = alias
-                .as_deref()
-                .unwrap_or_else(|| path.as_deref().unwrap_or("document"));
-            let symbol = sanitize_name(current);
-            if let Some(new_name) = rename.get(&symbol) {
-                *alias = Some(new_name.clone());
-            }
-        }
         // SetField targets are expressions; their roots are renamed by the
         // expression pass below. The remaining kinds define no symbols
         // (mirrors collect_defined_symbols). Listed explicitly so a new
@@ -1455,12 +1421,11 @@ fn rename_symbols_in_statement(statement: &mut Statement, rename: &HashMap<Strin
         | StatementKind::Require { .. }
         | StatementKind::Definition { .. }
         | StatementKind::Validate { .. }
-        | StatementKind::DocumentRequirement { .. }
-        | StatementKind::Route { .. }
         | StatementKind::ServiceCall { .. }
         | StatementKind::Import { .. }
         | StatementKind::UseModule { .. }
         | StatementKind::Trigger { .. }
+        | StatementKind::MethodReturn { .. }
         | StatementKind::RespondWith { .. }
         | StatementKind::HttpDownload { .. }
         | StatementKind::Checkpoint { .. }
@@ -1584,7 +1549,11 @@ fn find_invalid_literal_argument(expr: &Expression) -> Option<String> {
             return;
         }
         if let Expression::BuiltinCall { name, arguments } = node {
-            if name.starts_with("regex_") {
+            if name == "invalid_syntax" {
+                if let Some(Expression::Literal(Value::String(message))) = arguments.first() {
+                    found = Some(message.clone());
+                }
+            } else if name.starts_with("regex_") {
                 let flags_index = if name == "regex_replace" { 3 } else { 2 };
                 let Some(Expression::Literal(Value::String(pattern))) = arguments.get(1) else {
                     return;
@@ -1775,8 +1744,7 @@ fn collect_defined_symbols(statement: &Statement, symbols: &mut HashSet<String>)
         | StatementKind::ReadXlsxCell { target, .. }
         | StatementKind::ReadPdfText { target, .. }
         | StatementKind::ReadDocxText { target, .. }
-        | StatementKind::ReadStdin { target }
-        | StatementKind::ConditionalAssignment { target, .. } => {
+        | StatementKind::ReadStdin { target } => {
             symbols.insert(target.clone());
         }
         StatementKind::Branch {
@@ -1815,18 +1783,6 @@ fn collect_defined_symbols(statement: &Statement, symbols: &mut HashSet<String>)
         StatementKind::Pop { store_as, .. } => {
             symbols.insert(store_as.clone());
         }
-        StatementKind::Bind { target_name, .. } => {
-            symbols.insert(target_name.clone());
-        }
-        StatementKind::Load { path, alias } => {
-            let alias = alias
-                .as_deref()
-                .unwrap_or_else(|| path.as_deref().unwrap_or("document"));
-            symbols.insert(sanitize_name(alias));
-        }
-        StatementKind::Extract { store_as, .. } => {
-            symbols.insert(store_as.clone());
-        }
         StatementKind::HttpRequest { dest, .. } => {
             symbols.insert(dest.clone());
         }
@@ -1852,6 +1808,7 @@ fn collect_defined_symbols(statement: &Statement, symbols: &mut HashSet<String>)
         | StatementKind::FileMkdir { .. }
         | StatementKind::FileDelete { .. } => {}
         StatementKind::HttpDownload { .. }
+        | StatementKind::MethodReturn { .. }
         | StatementKind::RespondWith { .. }
         | StatementKind::Output { .. }
         | StatementKind::FileWrite { .. }
@@ -1863,8 +1820,6 @@ fn collect_defined_symbols(statement: &Statement, symbols: &mut HashSet<String>)
         | StatementKind::Require { .. }
         | StatementKind::Definition { .. }
         | StatementKind::Validate { .. }
-        | StatementKind::DocumentRequirement { .. }
-        | StatementKind::Route { .. }
         | StatementKind::ServiceCall { .. }
         | StatementKind::Import { .. }
         | StatementKind::Trigger { .. }
@@ -2006,6 +1961,7 @@ pub fn lint_source(
                 )?;
                 reject_nested_use(&method.body)?;
                 let visible = filtered_exports(&module_exports, &direct_uses);
+                check_exits(&method.body, true)?;
                 resolve_qualified_refs(&mut method.body, &visible)?;
                 if let Some(return_value) = &mut method.return_value {
                     resolve_qualified_refs_in_expression(
@@ -2117,14 +2073,9 @@ fn each_expression_in_statement(statement: &Statement, visit: &mut impl FnMut(&E
     match &statement.kind {
         StatementKind::Assignment { value, .. }
         | StatementKind::Output { value }
+        | StatementKind::MethodReturn { value }
         | StatementKind::RespondWith { value }
         | StatementKind::Fail { message: value } => visit(value),
-        StatementKind::ConditionalAssignment {
-            value, condition, ..
-        } => {
-            visit(value);
-            visit(condition);
-        }
         StatementKind::Input { prompt, .. } => visit(prompt),
         StatementKind::FileWrite { value, path, .. } => {
             visit(value);
@@ -2142,16 +2093,9 @@ fn each_expression_in_statement(statement: &Statement, visit: &mut impl FnMut(&E
                 visit(message);
             }
         }
-        StatementKind::SetField {
-            target,
-            value,
-            condition,
-        } => {
+        StatementKind::SetField { target, value } => {
             visit(target);
             visit(value);
-            if let Some(condition) = condition {
-                visit(condition);
-            }
         }
         StatementKind::Append { value, .. } => visit(value),
         StatementKind::Assertion { expected, .. } => {
@@ -2164,13 +2108,6 @@ fn each_expression_in_statement(statement: &Statement, visit: &mut impl FnMut(&E
             if let Some(value) = value {
                 visit(value);
             }
-        }
-        StatementKind::Route {
-            source,
-            destination,
-        } => {
-            visit(source);
-            visit(destination);
         }
         StatementKind::ServiceCall { arguments, .. } => {
             for (_, expr) in arguments {
@@ -2232,11 +2169,7 @@ fn each_expression_in_statement(statement: &Statement, visit: &mut impl FnMut(&E
         | StatementKind::ReadDocxText { .. }
         | StatementKind::ReadStdin { .. }
         | StatementKind::Pop { .. }
-        | StatementKind::Bind { .. }
         | StatementKind::Definition { .. }
-        | StatementKind::Load { .. }
-        | StatementKind::Extract { .. }
-        | StatementKind::DocumentRequirement { .. }
         | StatementKind::Import { .. }
         | StatementKind::UseModule { .. }
         | StatementKind::Trigger { .. }
@@ -2256,14 +2189,9 @@ fn each_expression_in_statement_mut(
     match &mut statement.kind {
         StatementKind::Assignment { value, .. }
         | StatementKind::Output { value }
+        | StatementKind::MethodReturn { value }
         | StatementKind::RespondWith { value }
         | StatementKind::Fail { message: value } => visit(value),
-        StatementKind::ConditionalAssignment {
-            value, condition, ..
-        } => {
-            visit(value);
-            visit(condition);
-        }
         StatementKind::Input { prompt, .. } => visit(prompt),
         StatementKind::FileWrite { value, path, .. } => {
             visit(value);
@@ -2281,16 +2209,9 @@ fn each_expression_in_statement_mut(
                 visit(message);
             }
         }
-        StatementKind::SetField {
-            target,
-            value,
-            condition,
-        } => {
+        StatementKind::SetField { target, value } => {
             visit(target);
             visit(value);
-            if let Some(condition) = condition {
-                visit(condition);
-            }
         }
         StatementKind::Append { value, .. } => visit(value),
         StatementKind::Assertion { expected, .. } => {
@@ -2303,13 +2224,6 @@ fn each_expression_in_statement_mut(
             if let Some(value) = value {
                 visit(value);
             }
-        }
-        StatementKind::Route {
-            source,
-            destination,
-        } => {
-            visit(source);
-            visit(destination);
         }
         StatementKind::ServiceCall { arguments, .. } => {
             for (_, expr) in arguments {
@@ -2367,11 +2281,7 @@ fn each_expression_in_statement_mut(
         | StatementKind::ReadDocxText { .. }
         | StatementKind::ReadStdin { .. }
         | StatementKind::Pop { .. }
-        | StatementKind::Bind { .. }
         | StatementKind::Definition { .. }
-        | StatementKind::Load { .. }
-        | StatementKind::Extract { .. }
-        | StatementKind::DocumentRequirement { .. }
         | StatementKind::Import { .. }
         | StatementKind::UseModule { .. }
         | StatementKind::Trigger { .. }
@@ -2415,19 +2325,14 @@ fn child_statement_blocks(statement: &Statement) -> Vec<&[Statement]> {
         | StatementKind::SetField { .. }
         | StatementKind::Append { .. }
         | StatementKind::Pop { .. }
-        | StatementKind::ConditionalAssignment { .. }
-        | StatementKind::Bind { .. }
         | StatementKind::Definition { .. }
-        | StatementKind::Load { .. }
-        | StatementKind::Extract { .. }
         | StatementKind::Validate { .. }
-        | StatementKind::DocumentRequirement { .. }
-        | StatementKind::Route { .. }
         | StatementKind::ServiceCall { .. }
         | StatementKind::Import { .. }
         | StatementKind::UseModule { .. }
         | StatementKind::ReadStdin { .. }
         | StatementKind::Trigger { .. }
+        | StatementKind::MethodReturn { .. }
         | StatementKind::RespondWith { .. }
         | StatementKind::HttpRequest { .. }
         | StatementKind::HttpDownload { .. }
@@ -2480,19 +2385,14 @@ fn child_statement_blocks_mut(statement: &mut Statement) -> Vec<&mut Vec<Stateme
         | StatementKind::SetField { .. }
         | StatementKind::Append { .. }
         | StatementKind::Pop { .. }
-        | StatementKind::ConditionalAssignment { .. }
-        | StatementKind::Bind { .. }
         | StatementKind::Definition { .. }
-        | StatementKind::Load { .. }
-        | StatementKind::Extract { .. }
         | StatementKind::Validate { .. }
-        | StatementKind::DocumentRequirement { .. }
-        | StatementKind::Route { .. }
         | StatementKind::ServiceCall { .. }
         | StatementKind::Import { .. }
         | StatementKind::UseModule { .. }
         | StatementKind::ReadStdin { .. }
         | StatementKind::Trigger { .. }
+        | StatementKind::MethodReturn { .. }
         | StatementKind::RespondWith { .. }
         | StatementKind::HttpRequest { .. }
         | StatementKind::HttpDownload { .. }
@@ -2600,7 +2500,16 @@ fn parse_source(source: &str) -> Result<Program, CompileError> {
     }
 
     let mut index = 0usize;
-    let statements = parse_block(&lines, &mut index, 0)?;
+    let indent = if manifest.skill.is_some() {
+        lines
+            .first()
+            .filter(|l| l.indent > 0)
+            .ok_or_else(|| CompileError::single(1, "Indent the skill procedure", "Procedure:"))?
+            .indent
+    } else {
+        0
+    };
+    let statements = parse_block(&lines, &mut index, indent)?;
     if let Some(line) = lines.get(index) {
         return Err(CompileError::single(
             line.line_number,
@@ -2609,6 +2518,7 @@ fn parse_source(source: &str) -> Result<Program, CompileError> {
         ));
     }
 
+    check_exits(&statements, false)?;
     Ok(Program {
         statements,
         manifest: if manifest.is_empty() {
@@ -2624,8 +2534,9 @@ fn parse_manifest(source: &str) -> Result<(ProgramManifest, &str), CompileError>
     let mut current_section: Option<&str> = None;
     let mut consumed_bytes = 0;
     let mut rule = RawRule::default();
+    let mut procedure = false;
 
-    for (index, line) in source.lines().enumerate() {
+    for (index, line) in source.split_terminator('\n').enumerate() {
         let line_number = index + 1;
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -2634,6 +2545,40 @@ fn parse_manifest(source: &str) -> Result<(ProgramManifest, &str), CompileError>
         }
 
         let lower = trimmed.to_ascii_lowercase();
+        if leading_spaces(line) == 0 {
+            if let Some(title) = strip_prefix_ci(trimmed, "Skill: ") {
+                if manifest.skill.is_some() || title.trim().is_empty() {
+                    return Err(CompileError::single(
+                        line_number,
+                        "Expected one skill name",
+                        line,
+                    ));
+                }
+                manifest.skill = Some(title.trim().into());
+                current_section = None;
+                consumed_bytes += line.len() + 1;
+                continue;
+            }
+            if manifest.skill.is_some() {
+                match lower.as_str() {
+                    "purpose:" | "results:" => {
+                        current_section = Some(if lower == "purpose:" {
+                            "purpose"
+                        } else {
+                            "results"
+                        });
+                        consumed_bytes += line.len() + 1;
+                        continue;
+                    }
+                    "procedure:" => {
+                        procedure = true;
+                        consumed_bytes += line.len() + 1;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
         match lower.as_str() {
             "permissions:" => {
                 current_section = Some("permissions");
@@ -2671,6 +2616,12 @@ fn parse_manifest(source: &str) -> Result<(ProgramManifest, &str), CompileError>
                 "permissions" => {
                     if let Some(perm) = parse_manifest_permission(trimmed) {
                         manifest.permissions.push(perm);
+                    } else if matches!(trimmed.to_ascii_lowercase().as_str(), "clock" | "random") {
+                        return Err(CompileError::single(
+                            line_number,
+                            "Use Current time or Randomness in Permissions",
+                            line,
+                        ));
                     }
                 }
                 "boundaries" => {
@@ -2679,6 +2630,8 @@ fn parse_manifest(source: &str) -> Result<(ProgramManifest, &str), CompileError>
                 "callers" => {
                     manifest.callers.push(trimmed.to_string());
                 }
+                "purpose" => manifest.purpose.push(trimmed.into()),
+                "results" => manifest.results.push(trimmed.into()),
                 "inputs" => {
                     manifest.inputs.push(trimmed.to_string());
                 }
@@ -2695,6 +2648,15 @@ fn parse_manifest(source: &str) -> Result<(ProgramManifest, &str), CompileError>
         break;
     }
 
+    if manifest.skill.is_some()
+        && (!procedure || manifest.purpose.is_empty() || manifest.results.is_empty())
+    {
+        return Err(CompileError::single(
+            1,
+            "A skill needs Purpose, Results and Procedure sections",
+            "Skill",
+        ));
+    }
     if rule.seen {
         manifest.rule = Some(rule.finish()?);
     }
@@ -2966,13 +2928,13 @@ fn parse_manifest_permission(line: &str) -> Option<ManifestPermission> {
             scope: None,
         });
     }
-    if lower == "clock" || lower == "current time" {
+    if lower == "current time" {
         return Some(ManifestPermission {
             kind: "clock".to_string(),
             scope: None,
         });
     }
-    if lower == "randomness" || lower == "random" {
+    if lower == "randomness" {
         return Some(ManifestPermission {
             kind: "random".to_string(),
             scope: None,
@@ -3106,6 +3068,29 @@ fn is_control_flow_header(text: &str) -> bool {
         || lower_no_colon.starts_with("every ")
 }
 
+fn check_exits(body: &[Statement], method: bool) -> Result<(), CompileError> {
+    for stmt in body {
+        if !method && matches!(stmt.kind, StatementKind::MethodReturn { .. }) {
+            return Err(CompileError::single(
+                stmt.line,
+                "Return is only valid inside a method",
+                &stmt.source_text,
+            ));
+        }
+        if method && matches!(stmt.kind, StatementKind::RespondWith { .. }) {
+            return Err(CompileError::single(
+                stmt.line,
+                "Use Return in a method. Only a program can respond to the caller",
+                &stmt.source_text,
+            ));
+        }
+        for children in child_statement_blocks(stmt) {
+            check_exits(children, method)?;
+        }
+    }
+    Ok(())
+}
+
 fn parse_class_methods(lines: &[SourceLine]) -> Result<Vec<MethodDef>, CompileError> {
     if lines.is_empty() {
         return Ok(Vec::new());
@@ -3180,19 +3165,35 @@ fn parse_class_methods(lines: &[SourceLine]) -> Result<Vec<MethodDef>, CompileEr
             .first()
             .map(|l| l.indent)
             .unwrap_or(method_indent + 2);
-        let mut body_statements = parse_block(&body_lines, &mut body_index, body_indent)?;
-
-        // Extract the last "respond with" statement as return_value
+        // A method returns a local value. A program response is a host effect.
+        let mut body_lines = body_lines;
         let mut return_value = None;
-        let mut i = body_statements.len();
-        while i > 0 {
-            i -= 1;
-            if let StatementKind::RespondWith { value } = &body_statements[i].kind {
-                return_value = Some(value.clone());
-                body_statements.remove(i);
-                // Keep only the last one as return value, remove all respond with statements
+        if let Some(pos) = body_lines
+            .iter()
+            .position(|l| l.indent == body_indent && strip_prefix_ci(&l.text, "Return ").is_some())
+        {
+            let line = &body_lines[pos];
+            if line.indent != body_indent || pos + 1 != body_lines.len() {
+                return Err(CompileError::single(
+                    line.line_number,
+                    "Return must be the final instruction of a method",
+                    &line.text,
+                ));
             }
+            let text = procedure::sentence(&line.text);
+            let result = strip_prefix_ci(text, "Return ").unwrap_or("").trim();
+            if result.is_empty() || first_bracket_outside_quotes(result).is_some() {
+                return Err(CompileError::single(
+                    line.line_number,
+                    "Expected a return value",
+                    &line.text,
+                ));
+            }
+            return_value = Some(parse_expression(result));
+            body_lines.pop();
         }
+        let body_statements = parse_block(&body_lines, &mut body_index, body_indent)?;
+        check_exits(&body_statements, true)?;
 
         methods.push(MethodDef {
             name: method_name,
@@ -3230,6 +3231,19 @@ fn parse_block(
             return Err(CompileError::single(
                 line.line_number,
                 "Unexpected indentation",
+                &line.text,
+            ));
+        }
+        if matches!(
+            statements.last(),
+            Some(Statement {
+                kind: StatementKind::RespondWith { .. } | StatementKind::MethodReturn { .. },
+                ..
+            })
+        ) {
+            return Err(CompileError::single(
+                line.line_number,
+                "Unreachable instruction after response",
                 &line.text,
             ));
         }
@@ -3410,6 +3424,9 @@ fn parse_statement(lines: &[SourceLine], index: &mut usize) -> Result<Statement,
     let source_text = line.text.as_str();
     let current_indent = line.indent;
 
+    if let Some(record) = procedure::record(lines, index)? {
+        return Ok(record);
+    }
     // Case <value>: When <choice>: ... Otherwise: ...
     // The first matching When runs. Arms do not fall through.
     if let Some(rest) = strip_prefix_ci(source_text, "Case ") {
@@ -3639,7 +3656,8 @@ fn parse_statement(lines: &[SourceLine], index: &mut usize) -> Result<Statement,
         return Ok(statement(line_number, source_text, trigger));
     }
 
-    let parsed = parse_flat_statement(line_number, source_text)?;
+    let mut parsed = parse_flat_statement(line_number, procedure::sentence(source_text))?;
+    parsed.source_text = source_text.into();
     *index += 1;
     Ok(parsed)
 }
@@ -3702,11 +3720,11 @@ fn parse_trigger_header(line: &str) -> Option<StatementKind> {
 fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, CompileError> {
     let lower = line.trim().to_ascii_lowercase();
 
-    // break / continue (exact match)
-    if lower == "break" {
+    // Loop control (exact match)
+    if lower == "stop loop" {
         return Ok(statement(line_number, line, StatementKind::Break));
     }
-    if lower == "continue" {
+    if lower == "start next iteration" {
         return Ok(statement(line_number, line, StatementKind::Continue));
     }
 
@@ -3729,10 +3747,29 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
 
-    // checkpoint "prompt" [saving context as key]
-    if let Some(rest) = strip_prefix_ci(line, "Checkpoint ") {
+    if let Some(parsed) = procedure::parse(line, line_number)? {
+        return Ok(parsed);
+    }
+    if [
+        "Respond with record with ",
+        "Get input with ",
+        "Get multiline input with ",
+        "Record assertion ",
+        "Read XLSX cell ",
+    ]
+    .iter()
+    .any(|prefix| strip_prefix_ci(line, prefix).is_some())
+    {
+        return Err(CompileError::single(
+            line_number,
+            "Retired statement. See the language reference.",
+            line,
+        ));
+    }
+    // Pause for "prompt" [saving context as key]
+    if let Some(rest) = strip_prefix_ci(line, "Pause for ") {
         let (prompt_text, context_key) = if let Some((prompt_part, key_part)) =
-            split_once_ci(rest.trim(), " saving context as ")
+            split_once_ci_outside_quotes(rest.trim(), " saving context as ")
         {
             (prompt_part.trim(), Some(sanitize_name(key_part.trim())))
         } else {
@@ -3761,7 +3798,9 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
 
     // require <condition> otherwise fail with <message>
     if let Some(rest) = strip_prefix_ci(line, "Require ") {
-        if let Some((cond_text, msg_text)) = split_once_ci(rest.trim(), " otherwise fail with ") {
+        if let Some((cond_text, msg_text)) =
+            split_once_ci_outside_quotes(rest.trim(), " otherwise fail with ")
+        {
             return Ok(statement(
                 line_number,
                 line,
@@ -3771,15 +3810,13 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
                 },
             ));
         }
-        // require <X> in document
-        if let Some((target, _)) = split_once_ci(rest.trim(), " in document") {
-            return Ok(statement(
+        if strip_suffix_ci(rest, " in document").is_some()
+            && split_once_ci_outside_quotes(rest, " is in ").is_none()
+        {
+            return Err(CompileError::single(
                 line_number,
+                "Use Require document contains a quoted phrase",
                 line,
-                StatementKind::DocumentRequirement {
-                    verb: "require".to_string(),
-                    target: target.trim().to_string(),
-                },
             ));
         }
         // plain require <condition>
@@ -3823,39 +3860,20 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         ));
     }
 
-    // JEV is a typed specialization of the existing governed model effect.
-    if let Some(rest) = strip_prefix_ci(line, "Ask JEV with ") {
-        let (batch, dest) = split_once_ci_outside_quotes(rest, " as ").ok_or_else(|| {
-            CompileError::single(
-                line_number,
-                "Expected `Ask JEV with <batch> as <name>`",
-                line,
-            )
-        })?;
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::LlmComplete {
-                prompt: parse_expression(batch.trim()),
-                dest: sanitize_name(dest.trim()),
-                model: None,
-                provider: Some("jev".into()),
-                expect_json: true,
-            },
-        ));
-    }
-    // Ask the model ["model"] with <prompt> [expecting json] as <name>
-    if let Some(rest) = strip_prefix_ci(line, "Ask the model ") {
-        return parse_ask_the_model(rest, line, line_number);
-    }
-    // Get the current time as <name>
-    if let Some(rest) = strip_prefix_ci(line, "Get the current ") {
+    // Read the current unix time as <name>
+    if let Some(rest) = strip_prefix_ci(line, "Read the current ") {
         if let Some((kind_part, dest)) = split_once_ci_outside_quotes(rest, " as ") {
             let kind_lower = kind_part.trim().to_ascii_lowercase();
             let clock_kind = match kind_lower.as_str() {
-                "time" | "unix time" | "timestamp" => "unix",
-                "iso time" | "iso timestamp" => "iso",
-                other => other,
+                "unix time" => "unix",
+                "iso time" => "iso",
+                _ => {
+                    return Err(CompileError::single(
+                        line_number,
+                        "Expected unix time or ISO time",
+                        line,
+                    ))
+                }
             };
             return Ok(statement(
                 line_number,
@@ -3872,52 +3890,6 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         return parse_random_draw(rest, line, line_number);
     }
 
-    // Ask multiline "prompt" as <name>
-    if let Some(rest) = strip_prefix_ci(line, "Ask multiline ") {
-        let (prompt, rest) = quoted_prefix(rest)
-            .ok_or_else(|| CompileError::single(line_number, "Expected quoted prompt", line))?;
-        let target = strip_prefix_ci(rest.trim(), "as ").ok_or_else(|| {
-            CompileError::single(line_number, "Expected `as <name>` after prompt", line)
-        })?;
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Input {
-                target: sanitize_name(target),
-                prompt: Expression::Literal(Value::String(prompt)),
-                source: InputSource::MultilinePrompt,
-            },
-        ));
-    }
-
-    // Ask (existing)
-    if let Some(rest) = strip_prefix_ci(line, "Ask ") {
-        let (prompt, rest) = quoted_prefix(rest)
-            .ok_or_else(|| CompileError::single(line_number, "Expected quoted prompt", line))?;
-        let target = strip_prefix_ci(rest.trim(), "as ").ok_or_else(|| {
-            CompileError::single(line_number, "Expected `as <name>` after prompt", line)
-        })?;
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Input {
-                target: sanitize_name(target),
-                prompt: Expression::Literal(Value::String(prompt)),
-                source: InputSource::Prompt,
-            },
-        ));
-    }
-
-    // Print / Show (existing)
-    if let Some(rest) = strip_prefix_ci(line, "Print ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Output {
-                value: parse_expression(rest.trim()),
-            },
-        ));
-    }
     if let Some(rest) = strip_prefix_ci(line, "Show ") {
         return Ok(statement(
             line_number,
@@ -3928,50 +3900,74 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         ));
     }
 
-    // set <target> to <value> [if <condition>]
     if let Some(rest) = strip_prefix_ci(line, "Set ") {
-        if let Some((target_text, value_text)) = split_set_target_value(rest.trim()) {
-            let (value_str, condition) = split_trailing_if(value_text.trim());
-            return Ok(statement(
+        let invalid =
+            || CompileError::single(line_number, "Expected Set <target> to <value>", line);
+        let (target, rhs) = split_once_ci_outside_quotes(rest, " to ").ok_or_else(invalid)?;
+        let target = target.trim();
+        let rhs = rhs.trim();
+        if target.is_empty()
+            || rhs.is_empty()
+            || target.to_ascii_lowercase().ends_with(" equal")
+            || split_once_ci_outside_quotes(target, " equals ").is_some()
+            || strip_prefix_ci(rhs, "be ").is_some()
+        {
+            return Err(invalid());
+        }
+        if split_once_ci_outside_quotes(rhs, " if ").is_some() {
+            return Err(CompileError::single(
                 line_number,
+                "Put If before the assignment and indent Set",
                 line,
-                StatementKind::SetField {
-                    target: parse_set_target(target_text.trim()),
-                    value: parse_expression(value_str),
-                    condition: condition.map(|c| parse_condition_expression(c)),
-                },
             ));
         }
+        if rhs.eq_ignore_ascii_case("list of") {
+            return Err(CompileError::single(
+                line_number,
+                "Use Create an empty list named followed by the list name",
+                line,
+            ));
+        }
+        if strip_prefix_ci(rhs, "record with ").is_some() {
+            return Err(CompileError::single(
+                line_number,
+                "Use Create a record named followed by indented fields",
+                line,
+            ));
+        }
+        if (strip_prefix_ci(rhs, "filter ").is_some() || strip_prefix_ci(rhs, "find ").is_some())
+            && split_once_ci_outside_quotes(rhs, " where ").is_some()
+        {
+            return Err(CompileError::single(
+                line_number,
+                "Use Find all matches for or Find the first match for with a named member",
+                line,
+            ));
+        }
+        let value_str = rhs;
+        let value = parse_expression(value_str);
+        if let Some(name) = find_reserved_word_variable(&value) {
+            return Err(CompileError::single(
+                line_number,
+                &format!(
+                    "Invalid expression '{value_str}': '{name}' uses the reserved word 'equals'"
+                ),
+                line,
+            ));
+        }
+        let kind = match parse_set_target(target) {
+            Expression::Variable(target) => StatementKind::Assignment { target, value },
+            target @ Expression::FieldAccess { .. } => StatementKind::SetField { target, value },
+            _ => return Err(invalid()),
+        };
+        return Ok(statement(line_number, line, kind));
     }
 
-    // append <value> to <target>
-    if let Some(rest) = strip_prefix_ci(line, "Append ") {
-        if let Some((value_text, path_text)) = split_once_ci(rest.trim(), " to file ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::FileWrite {
-                    value: parse_expression(value_text.trim()),
-                    path: parse_expression(path_text.trim()),
-                    mode: FileWriteMode::Append,
-                },
-            ));
-        }
-        if let Some((value_text, target_text)) = split_once_ci(rest.trim(), " to ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Append {
-                    value: parse_expression(value_text.trim()),
-                    target: sanitize_name(target_text.trim()),
-                },
-            ));
-        }
-    }
-
-    // pop from <source> and save as <target>
-    if let Some(rest) = strip_prefix_ci(line, "Pop from ") {
-        if let Some((source_text, target_text)) = split_once_ci(rest.trim(), " and save as ") {
+    // remove last item from <source> and save as <target>
+    if let Some(rest) = strip_prefix_ci(line, "Remove last item from ") {
+        if let Some((source_text, target_text)) =
+            split_once_ci_outside_quotes(rest.trim(), " and save as ")
+        {
             return Ok(statement(
                 line_number,
                 line,
@@ -3983,46 +3979,6 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
 
-    // alias/nickname/symbol/handle <source> as <target>
-    for keyword in &["Alias ", "Nickname ", "Symbol ", "Handle "] {
-        if let Some(rest) = strip_prefix_ci(line, keyword) {
-            if let Some((source_text, target_text)) = split_once_ci(rest.trim(), " as ") {
-                return Ok(statement(
-                    line_number,
-                    line,
-                    StatementKind::Bind {
-                        source_name: sanitize_name(source_text.trim()),
-                        target_name: sanitize_name(target_text.trim()),
-                        kind: keyword.trim().to_ascii_lowercase(),
-                    },
-                ));
-            }
-        }
-    }
-
-    // read multiline input/stdin as <name>
-    if let Some(rest) = strip_prefix_ci(line, "Read the multiline input as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Input {
-                target: sanitize_name(rest.trim()),
-                prompt: Expression::Literal(Value::String(String::new())),
-                source: InputSource::MultilineStdin,
-            },
-        ));
-    }
-    if let Some(rest) = strip_prefix_ci(line, "Read the multiline stdin as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Input {
-                target: sanitize_name(rest.trim()),
-                prompt: Expression::Literal(Value::String(String::new())),
-                source: InputSource::MultilineStdin,
-            },
-        ));
-    }
     if let Some(rest) = strip_prefix_ci(line, "Read multiline input as ") {
         return Ok(statement(
             line_number,
@@ -4031,37 +3987,6 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
                 target: sanitize_name(rest.trim()),
                 prompt: Expression::Literal(Value::String(String::new())),
                 source: InputSource::MultilineStdin,
-            },
-        ));
-    }
-    if let Some(rest) = strip_prefix_ci(line, "Read multiline stdin as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Input {
-                target: sanitize_name(rest.trim()),
-                prompt: Expression::Literal(Value::String(String::new())),
-                source: InputSource::MultilineStdin,
-            },
-        ));
-    }
-
-    // read the input/stdin as <name> / read input as <name>
-    if let Some(rest) = strip_prefix_ci(line, "Read the input as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::ReadStdin {
-                target: sanitize_name(rest.trim()),
-            },
-        ));
-    }
-    if let Some(rest) = strip_prefix_ci(line, "Read the stdin as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::ReadStdin {
-                target: sanitize_name(rest.trim()),
             },
         ));
     }
@@ -4074,22 +3999,12 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
             },
         ));
     }
-    if let Some(rest) = strip_prefix_ci(line, "Read stdin as ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::ReadStdin {
-                target: sanitize_name(rest.trim()),
-            },
-        ));
-    }
-
     // Export (existing - must come before Load since both are common)
     if let Some(rest) = strip_prefix_ci(line, "Export ") {
         let lower_rest = rest.trim_start().to_ascii_lowercase();
         if lower_rest.starts_with("assertions to ") {
             // Handled by the assertion-report export syntax below.
-        } else if let Some((value, path)) = split_once_ci(rest.trim(), " to ") {
+        } else if let Some((value, path)) = split_once_ci_outside_quotes(rest.trim(), " to ") {
             let (path_text, mode) =
                 if let Some(path_without_format) = strip_suffix_ci(path.trim(), " as CSV") {
                     (path_without_format.trim(), FileWriteMode::Csv)
@@ -4108,22 +4023,8 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
 
-    if let Some(rest) = strip_prefix_ci(line, "Write ") {
-        if let Some((value, path)) = split_once_ci(rest.trim(), " to ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::FileWrite {
-                    value: parse_expression(value.trim()),
-                    path: parse_expression(path.trim()),
-                    mode: FileWriteMode::Write,
-                },
-            ));
-        }
-    }
-
     if let Some(rest) = strip_prefix_ci(line, "Overwrite ") {
-        if let Some((value, path)) = split_once_ci(rest.trim(), " to file ") {
+        if let Some((value, path)) = split_once_ci_outside_quotes(rest.trim(), " to file ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4134,27 +4035,15 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
                 },
             ));
         }
-        if let Some((value, path)) = split_once_ci(rest.trim(), " to ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::FileWrite {
-                    value: parse_expression(value.trim()),
-                    path: parse_expression(path.trim()),
-                    mode: FileWriteMode::Overwrite,
-                },
-            ));
-        }
+        return Err(CompileError::single(
+            line_number,
+            "Use Overwrite value to file path",
+            line,
+        ));
     }
 
-    // Load patterns
-    if lower.starts_with("load ") {
-        return parse_load_statement(line_number, line);
-    }
-
-    // read structured files
     if let Some(rest) = strip_prefix_ci(line, "Read JSON from ") {
-        if let Some((path_text, target_text)) = split_once_ci(rest.trim(), " as ") {
+        if let Some((path_text, target_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4167,7 +4056,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     if let Some(rest) = strip_prefix_ci(line, "Read CSV from ") {
-        if let Some((path_text, target_text)) = split_once_ci(rest.trim(), " as ") {
+        if let Some((path_text, target_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4181,7 +4070,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
 
     if let Some(rest) = strip_prefix_ci(line, "Read text from ") {
-        if let Some((path_text, target_text)) = split_once_ci(rest.trim(), " as ") {
+        if let Some((path_text, target_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4195,10 +4084,13 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
 
     // Find files matching <pattern> in <directory> as <dest>
-    // (must come before generic "Find" to avoid being caught by Extract)
     if let Some(rest) = strip_prefix_ci(line, "Find files matching ") {
-        if let Some((pattern_and_dir, dest_text)) = split_once_ci(rest.trim(), " as ") {
-            if let Some((pattern_text, dir_text)) = split_once_ci(pattern_and_dir.trim(), " in ") {
+        if let Some((pattern_and_dir, dest_text)) =
+            split_once_ci_outside_quotes(rest.trim(), " as ")
+        {
+            if let Some((pattern_text, dir_text)) =
+                split_once_ci_outside_quotes(pattern_and_dir.trim(), " in ")
+            {
                 return Ok(statement(
                     line_number,
                     line,
@@ -4212,76 +4104,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
 
-    // find/extract <target> [and save as <name>]
-    if let Some(rest) = strip_prefix_ci(line, "Find ") {
-        let rest = rest.trim();
-        if let Some((target_text, store_text)) = split_once_ci(rest, " and save as ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Extract {
-                    target: target_text.trim().to_string(),
-                    store_as: sanitize_name(store_text.trim()),
-                },
-            ));
-        }
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Extract {
-                target: rest.to_string(),
-                store_as: sanitize_name(rest),
-            },
-        ));
-    }
-    if let Some(rest) = strip_prefix_ci(line, "Extract ") {
-        let rest = rest.trim();
-        if let Some((target_text, store_text)) = split_once_ci(rest, " and save as ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Extract {
-                    target: target_text.trim().to_string(),
-                    store_as: sanitize_name(store_text.trim()),
-                },
-            ));
-        }
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Extract {
-                target: rest.to_string(),
-                store_as: sanitize_name(rest),
-            },
-        ));
-    }
-
-    // Read XLSX cell (existing)
-    if let Some(rest) = strip_prefix_ci(line, "Read XLSX cell ") {
-        let (reference, rest) = quoted_prefix(rest).ok_or_else(|| {
-            CompileError::single(line_number, "Expected quoted XLSX cell reference", line)
-        })?;
-        let target = strip_prefix_ci(rest.trim(), "as ").ok_or_else(|| {
-            CompileError::single(
-                line_number,
-                "Expected `as <name>` after XLSX cell reference",
-                line,
-            )
-        })?;
-        let (sheet, cell) = reference.split_once('!').ok_or_else(|| {
-            CompileError::single(line_number, "XLSX cell reference must use Sheet!Cell", line)
-        })?;
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::ReadXlsxCell {
-                sheet: sheet.trim().to_string(),
-                cell: cell.trim().to_string(),
-                target: sanitize_name(target),
-            },
-        ));
-    }
-
+    // extract <target> [and save as <name>]
     // Read XLSX rows from "file.xlsx" [sheet "Sheet1"] as data
     if let Some(rest) = strip_prefix_ci(line, "Read XLSX rows from ") {
         let (path_text, after_path) = quoted_prefix(rest).ok_or_else(|| {
@@ -4321,7 +4144,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
 
     // Download the url at "https://..." to "path"
     if let Some(rest) = strip_prefix_ci(line, "Download the url at ") {
-        if let Some((url_text, path_text)) = split_once_ci(rest.trim(), " to ") {
+        if let Some((url_text, path_text)) = split_once_ci_outside_quotes(rest.trim(), " to ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4367,71 +4190,21 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         ));
     }
 
-    // <var> must/should be at least/at most/equal/contain/match/... <value>
-    // Also: verify <var> is at least <value>
-    if let Some(rest) = strip_prefix_ci(line, "Verify ") {
-        if let Some((target_text, value_text)) = split_once_ci(rest.trim(), " is at least ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Validate {
-                    target: parse_expression(target_text.trim()),
-                    rule: ValidateRule::Minimum,
-                    value: Some(parse_expression(value_text.trim())),
-                },
-            ));
-        }
-        if let Some((target_text, value_text)) = split_once_ci(rest.trim(), " is at most ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Validate {
-                    target: parse_expression(target_text.trim()),
-                    rule: ValidateRule::Maximum,
-                    value: Some(parse_expression(value_text.trim())),
-                },
-            ));
-        }
+    if strip_prefix_ci(line, "Document must contain ").is_some() {
+        return Err(CompileError::single(
+            line_number,
+            "Use Require document contains a quoted phrase",
+            line,
+        ));
     }
     if let Some(validation) = parse_validation_statement(line) {
         return Ok(statement(line_number, line, validation));
     }
 
-    // document must/should contain/have/include <X>
-    if let Some(target) = parse_document_requirement(line) {
-        return Ok(statement(line_number, line, target));
-    }
-
-    // check for <X>
-    if let Some(rest) = strip_prefix_ci(line, "Check for ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::DocumentRequirement {
-                verb: "check".to_string(),
-                target: rest.trim().to_string(),
-            },
-        ));
-    }
-
-    // route <source> to <destination>
-    if let Some(rest) = strip_prefix_ci(line, "Route ") {
-        if let Some((source_text, dest_text)) = split_once_ci(rest.trim(), " to ") {
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Route {
-                    source: parse_expression(source_text.trim()),
-                    destination: parse_expression(dest_text.trim()),
-                },
-            ));
-        }
-    }
-
     // Filesystem keywords
     // Copy file from <source> to <destination>
     if let Some(rest) = strip_prefix_ci(line, "Copy file from ") {
-        if let Some((source_text, dest_text)) = split_once_ci(rest.trim(), " to ") {
+        if let Some((source_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " to ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4444,7 +4217,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
     // Move file from <source> to <destination>
     if let Some(rest) = strip_prefix_ci(line, "Move file from ") {
-        if let Some((source_text, dest_text)) = split_once_ci(rest.trim(), " to ") {
+        if let Some((source_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " to ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4477,7 +4250,9 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
     // Check if <path> exists as <dest>
     if let Some(rest) = strip_prefix_ci(line, "Check if ") {
-        if let Some((path_text, dest_text)) = split_once_ci(rest.trim(), " exists as ") {
+        if let Some((path_text, dest_text)) =
+            split_once_ci_outside_quotes(rest.trim(), " exists as ")
+        {
             return Ok(statement(
                 line_number,
                 line,
@@ -4488,9 +4263,9 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
             ));
         }
     }
-    // Get file info for <path> as <dest>
-    if let Some(rest) = strip_prefix_ci(line, "Get file info for ") {
-        if let Some((path_text, dest_text)) = split_once_ci(rest.trim(), " as ") {
+    // Read file information for <path> as <dest>
+    if let Some(rest) = strip_prefix_ci(line, "Read file information for ") {
+        if let Some((path_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4503,7 +4278,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
     // List files in <path> as <dest>
     if let Some(rest) = strip_prefix_ci(line, "List files in ") {
-        if let Some((path_text, dest_text)) = split_once_ci(rest.trim(), " as ") {
+        if let Some((path_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4515,8 +4290,8 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     // HTTP verb keywords
-    if let Some(rest) = strip_prefix_ci(line, "Get the url at ") {
-        if let Some((url_text, dest_text)) = split_once_ci(rest.trim(), " as ") {
+    if let Some(rest) = strip_prefix_ci(line, "HTTP GET ") {
+        if let Some((url_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4530,8 +4305,10 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     if let Some(rest) = strip_prefix_ci(line, "Post to ") {
-        if let Some((url_and_body, dest_text)) = split_once_ci(rest.trim(), " as ") {
-            if let Some((url_text, body_text)) = split_once_ci(url_and_body.trim(), " with ") {
+        if let Some((url_and_body, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
+            if let Some((url_text, body_text)) =
+                split_once_ci_outside_quotes(url_and_body.trim(), " with ")
+            {
                 return Ok(statement(
                     line_number,
                     line,
@@ -4546,8 +4323,10 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     if let Some(rest) = strip_prefix_ci(line, "Put to ") {
-        if let Some((url_and_body, dest_text)) = split_once_ci(rest.trim(), " as ") {
-            if let Some((url_text, body_text)) = split_once_ci(url_and_body.trim(), " with ") {
+        if let Some((url_and_body, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
+            if let Some((url_text, body_text)) =
+                split_once_ci_outside_quotes(url_and_body.trim(), " with ")
+            {
                 return Ok(statement(
                     line_number,
                     line,
@@ -4562,8 +4341,10 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     if let Some(rest) = strip_prefix_ci(line, "Patch to ") {
-        if let Some((url_and_body, dest_text)) = split_once_ci(rest.trim(), " as ") {
-            if let Some((url_text, body_text)) = split_once_ci(url_and_body.trim(), " with ") {
+        if let Some((url_and_body, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
+            if let Some((url_text, body_text)) =
+                split_once_ci_outside_quotes(url_and_body.trim(), " with ")
+            {
                 return Ok(statement(
                     line_number,
                     line,
@@ -4578,7 +4359,7 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         }
     }
     if let Some(rest) = strip_prefix_ci(line, "Delete the url at ") {
-        if let Some((url_text, dest_text)) = split_once_ci(rest.trim(), " as ") {
+        if let Some((url_text, dest_text)) = split_once_ci_outside_quotes(rest.trim(), " as ") {
             return Ok(statement(
                 line_number,
                 line,
@@ -4618,43 +4399,8 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         ));
     }
 
-    // <name> equals <expr> [if <condition>]
-    if let Some((target, value_part)) = split_once_ci(line, " equals ") {
-        let target = target.trim();
-        if starts_with_lowercase_name(target) {
-            let (value_str, condition) = split_trailing_if(value_part.trim());
-            let value = parse_expression(value_str);
-            if let Some(name) = find_reserved_word_variable(&value) {
-                return Err(CompileError::single(
-                    line_number,
-                    &format!("Invalid expression '{value_str}': '{name}' uses the reserved word 'equals'"),
-                    line,
-                ));
-            }
-            if let Some(cond_text) = condition {
-                return Ok(statement(
-                    line_number,
-                    line,
-                    StatementKind::ConditionalAssignment {
-                        target: sanitize_name(target),
-                        value,
-                        condition: parse_condition_expression(cond_text),
-                    },
-                ));
-            }
-            return Ok(statement(
-                line_number,
-                line,
-                StatementKind::Assignment {
-                    target: sanitize_name(target),
-                    value,
-                },
-            ));
-        }
-    }
-
-    // Expect (existing)
-    if let Some(rest) = strip_prefix_ci(line, "Expect ") {
+    // Record a check without interrupting the run.
+    if let Some(rest) = strip_prefix_ci(line, "Record whether ") {
         return parse_assertion(line_number, line, rest);
     }
 
@@ -4669,18 +4415,6 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
         ));
     }
 
-    // email/notify <recipient>
-    if let Some(rest) = strip_prefix_ci(line, "Email ") {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::ServiceCall {
-                service: "email".to_string(),
-                action: "send".to_string(),
-                arguments: vec![("recipient".to_string(), parse_expression(rest.trim()))],
-            },
-        ));
-    }
     if let Some(rest) = strip_prefix_ci(line, "Notify ") {
         return Ok(statement(
             line_number,
@@ -4689,6 +4423,16 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
                 service: "notification".to_string(),
                 action: "send".to_string(),
                 arguments: vec![("recipient".to_string(), parse_expression(rest.trim()))],
+            },
+        ));
+    }
+
+    if let Some(rest) = strip_prefix_ci(line, "Return ") {
+        return Ok(statement(
+            line_number,
+            line,
+            StatementKind::MethodReturn {
+                value: parse_expression(rest),
             },
         ));
     }
@@ -4705,7 +4449,26 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
     }
 
     // <term> is <definition> (catch-all for "X is Y" definitions)
-    if let Some((name, definition)) = split_once_ci(line, " is ") {
+    if let Some((name, definition)) = split_once_ci_outside_quotes(line, " is ") {
+        if [
+            "expect ",
+            "verify ",
+            "print ",
+            "ask ",
+            "find ",
+            "checkpoint ",
+            "check for ",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+            || split_once_ci_outside_quotes(name, " equals ").is_some()
+        {
+            return Err(CompileError::single(
+                line_number,
+                "Invalid definition",
+                line,
+            ));
+        }
         let name = name.trim();
         let definition = definition.trim();
         if !name.is_empty() && !definition.is_empty() {
@@ -4728,66 +4491,25 @@ fn parse_flat_statement(line_number: usize, line: &str) -> Result<Statement, Com
 }
 
 fn parse_validation_statement(line: &str) -> Option<StatementKind> {
-    if let Some((target_text, rest)) = split_once_ci(line, " must be at least ") {
-        return Some(validation(target_text, ValidateRule::Minimum, Some(rest)));
-    }
-    if let Some((target_text, rest)) = split_once_ci(line, " must be at most ") {
-        return Some(validation(target_text, ValidateRule::Maximum, Some(rest)));
-    }
-    if let Some((target_text, rest)) = split_once_ci(line, " should be at least ") {
-        return Some(validation(target_text, ValidateRule::Minimum, Some(rest)));
-    }
-    if let Some((target_text, rest)) = split_once_ci(line, " should be at most ") {
-        return Some(validation(target_text, ValidateRule::Maximum, Some(rest)));
-    }
-    for modal in [" must ", " should "] {
-        if let Some((target_text, rest)) = split_once_ci(line, modal) {
-            let target_trimmed = target_text.trim();
-            if target_trimmed.eq_ignore_ascii_case("document")
-                || target_trimmed.eq_ignore_ascii_case("documents")
-            {
-                return None;
-            }
-            let rest = rest.trim();
-            if let Some(value) = strip_prefix_ci(rest, "equal ") {
-                return Some(validation(target_text, ValidateRule::Equals, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "equals ") {
-                return Some(validation(target_text, ValidateRule::Equals, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "contain ") {
-                return Some(validation(target_text, ValidateRule::Contains, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "contains ") {
-                return Some(validation(target_text, ValidateRule::Contains, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "match ") {
-                return Some(validation(target_text, ValidateRule::Matches, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "matches ") {
-                return Some(validation(target_text, ValidateRule::Matches, Some(value)));
-            }
-            if rest.eq_ignore_ascii_case("be present")
-                || rest.eq_ignore_ascii_case("be provided")
-                || rest.eq_ignore_ascii_case("exist")
-            {
-                return Some(validation(target_text, ValidateRule::Present, None));
-            }
-            if rest.eq_ignore_ascii_case("be missing")
-                || rest.eq_ignore_ascii_case("be blank")
-                || rest.eq_ignore_ascii_case("not be present")
-            {
-                return Some(validation(target_text, ValidateRule::Missing, None));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "be one of ") {
-                return Some(validation(target_text, ValidateRule::OneOf, Some(value)));
-            }
-            if let Some(value) = strip_prefix_ci(rest, "be in ") {
-                return Some(validation(target_text, ValidateRule::OneOf, Some(value)));
-            }
+    let (target, rule) = split_once_ci_outside_quotes(line, " must ")?;
+    for (phrase, kind) in [
+        ("be at least ", ValidateRule::Minimum),
+        ("be at most ", ValidateRule::Maximum),
+        ("equal ", ValidateRule::Equals),
+        ("contain ", ValidateRule::Contains),
+        ("match the wildcard ", ValidateRule::Matches),
+        ("be one of ", ValidateRule::OneOf),
+    ] {
+        if let Some(value) = strip_prefix_ci(rule, phrase) {
+            return Some(validation(target, kind, Some(value)));
         }
     }
-    None
+    let kind = match rule.to_ascii_lowercase().as_str() {
+        "be present" => ValidateRule::Present,
+        "be missing" => ValidateRule::Missing,
+        _ => return None,
+    };
+    Some(validation(target, kind, None))
 }
 
 fn validation(target: &str, rule: ValidateRule, value: Option<&str>) -> StatementKind {
@@ -4796,76 +4518,6 @@ fn validation(target: &str, rule: ValidateRule, value: Option<&str>) -> Statemen
         rule,
         value: value.map(|text| parse_expression(text.trim())),
     }
-}
-
-fn parse_load_statement(line_number: usize, line: &str) -> Result<Statement, CompileError> {
-    let rest = strip_prefix_ci(line, "Load ").unwrap_or("");
-    let rest = rest.trim();
-    let lower = rest.to_ascii_lowercase();
-
-    // "load document" (no args)
-    if lower == "document" || lower == "document:" {
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Load {
-                path: None,
-                alias: None,
-            },
-        ));
-    }
-
-    // "load <file> as <name>"
-    if let Some((path_text, alias_text)) = split_once_ci(rest, " as ") {
-        let path = unquote(path_text.trim());
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Load {
-                path: Some(path),
-                alias: Some(alias_text.trim().to_string()),
-            },
-        ));
-    }
-
-    // "load <name> from <file>"
-    if let Some((name_text, path_text)) = split_once_ci(rest, " from ") {
-        let path = unquote(path_text.trim());
-        return Ok(statement(
-            line_number,
-            line,
-            StatementKind::Load {
-                path: Some(path),
-                alias: Some(name_text.trim().to_string()),
-            },
-        ));
-    }
-
-    // "load <file>"
-    let path = unquote(rest);
-    Ok(statement(
-        line_number,
-        line,
-        StatementKind::Load {
-            path: Some(path),
-            alias: None,
-        },
-    ))
-}
-
-fn parse_document_requirement(line: &str) -> Option<StatementKind> {
-    for verb_word in &["must", "should"] {
-        for action_word in &["contain", "have", "include"] {
-            let pattern = format!("Document {} {} ", verb_word, action_word);
-            if let Some(rest) = strip_prefix_ci(line, &pattern) {
-                return Some(StatementKind::DocumentRequirement {
-                    verb: format!("{} {}", verb_word, action_word),
-                    target: rest.trim().to_string(),
-                });
-            }
-        }
-    }
-    None
 }
 
 fn parse_service_call(line: &str) -> Option<StatementKind> {
@@ -5115,44 +4767,6 @@ fn field_names_expression(text: &str) -> Expression {
     Expression::ListLiteral(fields)
 }
 
-fn split_trailing_if<'a>(text: &'a str) -> (&'a str, Option<&'a str>) {
-    // Find the last " if " in the text to split off a trailing condition.
-    // We must avoid splitting inside quoted strings.
-    let lower = text.to_ascii_lowercase();
-    let mut last_if = None;
-    let mut in_quote = false;
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    // Byte lookahead can end inside a UTF-8 character even before a quote.
-    // Compare bytes; only a matching ASCII delimiter supplies slice boundaries.
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if in_quote {
-            if ch == '\\' {
-                i += 1; // skip next
-            } else if ch == '"' {
-                in_quote = false;
-            }
-        } else if ch == '"' {
-            // Only double quotes delimit strings; a `'` is English text
-            // (`math's pi if flag` must still find its trailing ` if `).
-            in_quote = true;
-        } else if i + 4 <= lower.len() && &lower.as_bytes()[i..i + 4] == b" if " {
-            last_if = Some(i);
-        }
-        i += 1;
-    }
-
-    if let Some(idx) = last_if {
-        let value_part = text[..idx].trim();
-        let cond_part = text[idx + 4..].trim();
-        if !cond_part.is_empty() {
-            return (value_part, Some(cond_part));
-        }
-    }
-    (text, None)
-}
-
 fn unquote(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
@@ -5251,6 +4865,7 @@ struct BytecodeCompiler {
     source_map: Vec<Value>,
     effects: Vec<Value>,
     next_register: usize,
+    method_exits: Vec<(String, usize, Vec<usize>)>,
     loop_stack: Vec<LoopContext>,
     try_depth: usize,
     /// Sibling methods of the class being compiled, keyed by ruby_name.
@@ -5275,6 +4890,7 @@ impl BytecodeCompiler {
             methods: HashMap::new(),
             inline_counter: 0,
             next_register: 0,
+            method_exits: Vec::new(),
             loop_stack: Vec::new(),
             try_depth: 0,
         }
@@ -5936,26 +5552,8 @@ impl BytecodeCompiler {
                 }
                 self.patch_target(skip, self.instructions.len());
             }
-            StatementKind::SetField {
-                target,
-                value,
-                condition,
-            } => {
-                if let Some(cond) = condition {
-                    let cond_register = self.compile_expression(cond, statement);
-                    let skip_jump = self.emit(
-                        "JUMP_IF_FALSE",
-                        map(vec![
-                            ("condition", string_value(&cond_register)),
-                            ("target", Value::Null),
-                        ]),
-                        Some(statement),
-                    );
-                    self.compile_set_field_inner(target, value, statement);
-                    self.patch_target(skip_jump, self.instructions.len());
-                } else {
-                    self.compile_set_field_inner(target, value, statement);
-                }
+            StatementKind::SetField { target, value } => {
+                self.compile_set_field_inner(target, value, statement)
             }
             StatementKind::Append { value, target } => {
                 let val_register = self.compile_expression(value, statement);
@@ -5977,57 +5575,6 @@ impl BytecodeCompiler {
                     map(vec![
                         ("source", string_value(source)),
                         ("dest", string_value(store_as)),
-                    ]),
-                    Some(statement),
-                );
-            }
-            StatementKind::ConditionalAssignment {
-                target,
-                value,
-                condition,
-            } => {
-                let cond_register = self.compile_expression(condition, statement);
-                let skip_jump = self.emit(
-                    "JUMP_IF_FALSE",
-                    map(vec![
-                        ("condition", string_value(&cond_register)),
-                        ("target", Value::Null),
-                    ]),
-                    Some(statement),
-                );
-                let val_register = self.compile_expression(value, statement);
-                self.register_symbol(target);
-                self.emit(
-                    "STORE",
-                    map(vec![
-                        ("symbol", string_value(target)),
-                        ("value", string_value(&val_register)),
-                    ]),
-                    Some(statement),
-                );
-                self.patch_target(skip_jump, self.instructions.len());
-            }
-            StatementKind::Bind {
-                source_name,
-                target_name,
-                ..
-            } => {
-                self.register_symbol(source_name);
-                self.register_symbol(target_name);
-                let reg = self.next_register();
-                self.emit(
-                    "LOAD",
-                    map(vec![
-                        ("dest", string_value(&reg)),
-                        ("symbol", string_value(source_name)),
-                    ]),
-                    Some(statement),
-                );
-                self.emit(
-                    "STORE",
-                    map(vec![
-                        ("symbol", string_value(target_name)),
-                        ("value", string_value(&reg)),
                     ]),
                     Some(statement),
                 );
@@ -6352,78 +5899,6 @@ impl BytecodeCompiler {
                 );
                 self.record_effect("file_glob", statement, vec![]);
             }
-            StatementKind::Load { path, alias } => {
-                let path_str = path.as_deref().unwrap_or("document");
-                let alias_str = alias
-                    .as_deref()
-                    .unwrap_or_else(|| path.as_deref().unwrap_or("document"));
-                let path_register = {
-                    let reg = self.next_register();
-                    let ci = self.add_constant(Value::String(path_str.to_string()));
-                    self.emit(
-                        "CONST",
-                        map(vec![
-                            ("const", number_value(ci as i64)),
-                            ("dest", string_value(&reg)),
-                        ]),
-                        Some(statement),
-                    );
-                    reg
-                };
-                self.emit(
-                    "LOAD_FILE",
-                    map(vec![
-                        ("path", string_value(&path_register)),
-                        ("alias", string_value(&sanitize_name(alias_str))),
-                    ]),
-                    Some(statement),
-                );
-                self.record_effect(
-                    "read_file",
-                    statement,
-                    vec![("path", string_value(path_str))],
-                );
-            }
-            StatementKind::Extract { target, store_as } => {
-                // Look up the most recently loaded document in context
-                // and extract a field by name.
-                let dest = sanitize_name(store_as);
-                self.emit(
-                    "EXTRACT",
-                    map(vec![
-                        ("source", string_value("document")),
-                        ("field", string_value(&sanitize_name(target))),
-                        ("dest", string_value(&dest)),
-                    ]),
-                    Some(statement),
-                );
-            }
-            StatementKind::DocumentRequirement { verb, target } => {
-                self.emit(
-                    "REQUIRE_DOC",
-                    map(vec![
-                        ("target", string_value(&sanitize_name(target))),
-                        ("verb", string_value(verb)),
-                    ]),
-                    Some(statement),
-                );
-            }
-            StatementKind::Route {
-                source,
-                destination,
-            } => {
-                let source_register = self.compile_expression(source, statement);
-                let dest_register = self.compile_expression(destination, statement);
-                self.emit(
-                    "ROUTE",
-                    map(vec![
-                        ("source", string_value(&source_register)),
-                        ("dest", string_value(&dest_register)),
-                    ]),
-                    Some(statement),
-                );
-                self.record_effect("route", statement, vec![]);
-            }
             StatementKind::Checkpoint {
                 prompt,
                 context_key,
@@ -6553,6 +6028,24 @@ impl BytecodeCompiler {
             }
             StatementKind::Trigger { .. } => {
                 // Metadata only, no bytecode emitted
+            }
+            StatementKind::MethodReturn { value } => {
+                let value = self.compile_expression(value, statement);
+                let (symbol, depth, _) = self.method_exits.last().expect("validated method return");
+                let depth = *depth;
+                self.emit(
+                    "STORE",
+                    map(vec![
+                        ("symbol", string_value(symbol)),
+                        ("value", string_value(&value)),
+                    ]),
+                    Some(statement),
+                );
+                for _ in depth..self.try_depth {
+                    self.emit("TRY_END", Map::new(), Some(statement));
+                }
+                let jump = self.emit("JUMP", map(vec![("target", Value::Null)]), Some(statement));
+                self.method_exits.last_mut().unwrap().2.push(jump);
             }
             StatementKind::RespondWith { value } => {
                 let val_register = self.compile_expression(value, statement);
@@ -6855,23 +6348,13 @@ impl BytecodeCompiler {
             }
             Expression::IsMissing(inner) => {
                 let inner_register = self.compile_expression(inner, statement);
-                let null_register = self.next_register();
-                let null_const = self.add_constant(Value::Null);
-                self.emit(
-                    "CONST",
-                    map(vec![
-                        ("dest", string_value(&null_register)),
-                        ("const", number_value(null_const as i64)),
-                    ]),
-                    Some(statement),
-                );
                 let register = self.next_register();
                 self.emit(
-                    "EQ",
+                    "CALL_BUILTIN",
                     map(vec![
+                        ("name", string_value("is_missing")),
+                        ("args", json!([inner_register])),
                         ("dest", string_value(&register)),
-                        ("left", string_value(&inner_register)),
-                        ("right", string_value(&null_register)),
                     ]),
                     Some(statement),
                 );
@@ -6997,11 +6480,14 @@ impl BytecodeCompiler {
         for stmt in &mut body {
             rename_symbols_in_statement(stmt, &rename);
         }
+        let result = format!("{prefix}return");
+        self.method_exits
+            .push((result.clone(), self.try_depth, vec![]));
         for stmt in &body {
             self.compile_statement(stmt);
         }
 
-        match &method.return_value {
+        let fallback = match &method.return_value {
             Some(return_value) => {
                 let mut return_value = return_value.clone();
                 rename_expression(&mut return_value, &rename);
@@ -7020,7 +6506,33 @@ impl BytecodeCompiler {
                 );
                 register
             }
+        };
+        let (_, _, jumps) = self.method_exits.pop().unwrap();
+        if jumps.is_empty() {
+            return fallback;
         }
+        self.register_symbol(&result);
+        self.emit(
+            "STORE",
+            map(vec![
+                ("symbol", string_value(&result)),
+                ("value", string_value(&fallback)),
+            ]),
+            Some(statement),
+        );
+        for jump in jumps {
+            self.patch_target(jump, self.instructions.len());
+        }
+        let register = self.next_register();
+        self.emit(
+            "LOAD",
+            map(vec![
+                ("dest", string_value(&register)),
+                ("symbol", string_value(&result)),
+            ]),
+            Some(statement),
+        );
+        register
     }
 
     /// Compiles a callback-style collection operation by inlining an index
@@ -7676,6 +7188,7 @@ fn compile_class_program(
             compiler.register_symbol(param);
         }
 
+        compiler.method_exits.push(("__return__".into(), 0, vec![]));
         for stmt in &method.body {
             compiler.compile_statement(stmt);
         }
@@ -7701,6 +7214,13 @@ fn compile_class_program(
             );
         }
 
+        let (_, _, jumps) = compiler.method_exits.pop().unwrap();
+        if !jumps.is_empty() {
+            compiler.register_symbol("__return__");
+        }
+        for jump in jumps {
+            compiler.patch_target(jump, compiler.instructions.len());
+        }
         compiler.emit("RETURN", Map::new(), None);
 
         let mut method_meta = Map::new();
@@ -7789,10 +7309,8 @@ fn compile_class_program(
     })
 }
 
-/// Variable names can never legitimately contain the `equals` keyword: the
-/// statement parser splits assignments at the first ` equals `, so a fallback
-/// variable that still carries the token means the line was malformed
-/// (e.g. `x equals equals 5`).
+/// Reject a fallback variable that contains the `equals` comparison keyword.
+/// (e.g. `Set x to equals 5`).
 fn find_reserved_word_variable(expression: &Expression) -> Option<&str> {
     fn name_has_equals(name: &str) -> bool {
         name == "equals"
@@ -7842,18 +7360,40 @@ fn find_reserved_word_variable(expression: &Expression) -> Option<&str> {
     }
 }
 
+fn retired(message: &str) -> Expression {
+    Expression::BuiltinCall {
+        name: "invalid_syntax".into(),
+        arguments: vec![Expression::Literal(json!(message))],
+    }
+}
+
 fn parse_expression(raw: &str) -> Expression {
     let value = raw.trim();
 
-    // Boolean and nil literals
     let lower = value.to_ascii_lowercase();
-    if lower == "true" || lower == "yes" {
+    if [
+        "round of ",
+        "length of ",
+        "count from ",
+        "contains ",
+        "starts with ",
+        "ends with ",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p))
+        || (lower.starts_with("add ")
+            && (lower.contains(" days to ") || lower.contains(" day to ")))
+    {
+        return retired("Use round, byte length of, integers from, subject-first tests or the date N days after");
+    }
+    // Boolean and nil literals
+    if lower == "true" {
         return Expression::Literal(Value::Bool(true));
     }
-    if lower == "false" || lower == "no" {
+    if lower == "false" {
         return Expression::Literal(Value::Bool(false));
     }
-    if lower == "nil" || lower == "null" || lower == "nothing" {
+    if lower == "null" {
         return Expression::Literal(Value::Null);
     }
 
@@ -7885,7 +7425,7 @@ fn parse_expression(raw: &str) -> Expression {
     // multiplication whose left side is a map (DEVL-132).
     if [
         "reduce ", "map ", "filter ", "reject ", "find ", "any of ", "all of ", "sort ",
-        "format ", "count from ", "repeat ", "cycle ", "schedule of ",
+        "format ", "integers from ", "repeat ", "cycle ", "schedule of ",
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
@@ -7951,11 +7491,17 @@ fn parse_expression(raw: &str) -> Expression {
 
     // <field> of <record> (generic field access, LAST as fallback)
     // Must come after builtin calls since many builtins use "X of Y" patterns
-    if let Some((field, record)) = split_once_ci(value, " of ") {
+    if let Some((field, record)) = split_once_ci_outside_quotes(value, " of ") {
         let field_trimmed = field.trim();
         let record_trimmed = record.trim();
         // Only treat as field access if both parts look like identifiers
-        if !field_trimmed.is_empty() && !record_trimmed.is_empty() && !field_trimmed.contains(' ') {
+        if !field_trimmed.is_empty()
+            && !record_trimmed.is_empty()
+            && (field_trimmed.starts_with('"')
+                || field_trimmed
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '_'))
+        {
             return Expression::FieldAccess {
                 record: Box::new(parse_expression(record_trimmed)),
                 field: record_field_name(field_trimmed),
@@ -7989,10 +7535,16 @@ fn parse_expression(raw: &str) -> Expression {
         return expr;
     }
 
-    if let Some(expr) = parse_dotted_field_access(value) {
-        return expr;
+    if parse_dotted_field_access(value).is_some() {
+        return retired("Use field of record instead of a dotted path");
     }
-
+    if !is_decimal(value)
+        && [">", "<", "=", "+", "-", "*", "/", "%", "^"]
+            .iter()
+            .any(|op| split_once_ci_outside_quotes(value, op).is_some())
+    {
+        return retired("Use English comparisons and arithmetic operators");
+    }
     Expression::Variable(sanitize_name(value))
 }
 
@@ -8174,27 +7726,15 @@ fn parse_field_predicate(text: &str) -> Option<(String, String, Expression)> {
         return None;
     }
     for (needle, operator) in [
-        (" is greater than or equal to ", "gte"),
-        (" is less than or equal to ", "lte"),
         (" is greater than ", "gt"),
         (" is less than ", "lt"),
         (" is at least ", "gte"),
         (" is at most ", "lte"),
-        (" greater than or equal to ", "gte"),
-        (" less than or equal to ", "lte"),
-        (" not equals ", "neq"),
         (" equals ", "eq"),
         (" is not ", "neq"),
-        (" is ", "eq"),
         (" contains ", "contains"),
-        (">=", "gte"),
-        ("<=", "lte"),
-        ("!=", "neq"),
-        ("==", "eq"),
-        (">", "gt"),
-        ("<", "lt"),
     ] {
-        if let Some((field, expected)) = split_once_ci(text, needle) {
+        if let Some((field, expected)) = split_once_ci_outside_quotes(text, needle) {
             // Only a plain field name qualifies for the field/operator/value
             // fast path. Anything else (arithmetic, and/or chains, nested
             // expressions) is a general predicate the caller compiles as an
@@ -8299,17 +7839,6 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     if let Some(rest) = strip_prefix_ci(value, "bytes from text ") {
         return Some(bytes_from_text_expr(rest));
     }
-    if let Some(rest) = strip_prefix_ci(value, "bytes of ") {
-        return Some(bytes_from_text_expr(rest));
-    }
-    if let Some(rest) = strip_prefix_ci(value, "bytes ") {
-        let rest = rest.trim();
-        if let Some((text, remainder)) = quoted_prefix(rest) {
-            if remainder.trim().is_empty() {
-                return Some(folded_bytes_from_text(text));
-            }
-        }
-    }
     if let Some(rest) = strip_prefix_ci(value, "text from bytes ") {
         return Some(unary_builtin("text_from_bytes", rest));
     }
@@ -8343,7 +7872,7 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
             });
         }
     }
-    if let Some(rest) = strip_prefix_ci(value, "count from ") {
+    if let Some(rest) = strip_prefix_ci(value, "integers from ") {
         let rest = rest.trim();
         if let Some((start, end)) = split_once_ci_outside_quotes(rest, " to ") {
             return Some(Expression::BuiltinCall {
@@ -8465,11 +7994,10 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
         if let Some((list, transform)) = split_once_ci(rest.trim(), " to ") {
             let transform = transform.trim();
             for (phrase, operation) in [
-                ("trim item", "trim"),
-                ("uppercase item", "uppercase"),
-                ("lowercase item", "lowercase"),
+                ("trim of item", "trim"),
+                ("uppercase of item", "uppercase"),
+                ("lowercase of item", "lowercase"),
                 ("normalize whitespace of item", "normalize_whitespace"),
-                ("normalize whitespace item", "normalize_whitespace"),
             ] {
                 if transform.eq_ignore_ascii_case(phrase) {
                     return Some(Expression::BuiltinCall {
@@ -8635,73 +8163,33 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     if let Some(rest) = strip_prefix_ci(value, "normalize whitespace of ") {
         return Some(unary_builtin("normalize_whitespace", rest));
     }
-    if let Some(rest) = strip_prefix_ci(value, "normalize whitespace ") {
-        return Some(unary_builtin("normalize_whitespace", rest));
-    }
+
     if let Some(rest) = strip_prefix_ci(value, "slugify ") {
         return Some(unary_builtin("slugify", rest));
     }
     if let Some(rest) = strip_prefix_ci(value, "title case of ") {
         return Some(unary_builtin("title_case", rest));
     }
-    if let Some(rest) = strip_prefix_ci(value, "title case ") {
-        return Some(unary_builtin("title_case", rest));
-    }
+
     if let Some(rest) = strip_prefix_ci(value, "sentence case of ") {
         return Some(unary_builtin("sentence_case", rest));
     }
-    if let Some(rest) = strip_prefix_ci(value, "sentence case ") {
-        return Some(unary_builtin("sentence_case", rest));
-    }
+
     if let Some(rest) = strip_prefix_ci(value, "words of ") {
         return Some(unary_builtin("words", rest));
-    }
-    if let Some(rest) = strip_prefix_ci(value, "tokens of ") {
-        return Some(unary_builtin("words", rest));
-    }
-    if let Some(rest) = strip_prefix_ci(value, "contains ") {
-        if let Some((needle, haystack)) = split_once_ci(rest.trim(), " in ") {
-            return Some(Expression::BuiltinCall {
-                name: "contains_text".to_string(),
-                arguments: vec![
-                    parse_expression(haystack.trim()),
-                    parse_expression(needle.trim()),
-                ],
-            });
-        }
-    }
-    if let Some(rest) = strip_prefix_ci(value, "starts with ") {
-        if let Some((needle, haystack)) = split_once_ci(rest.trim(), " in ") {
-            return Some(Expression::BuiltinCall {
-                name: "starts_with_text".to_string(),
-                arguments: vec![
-                    parse_expression(haystack.trim()),
-                    parse_expression(needle.trim()),
-                ],
-            });
-        }
-    }
-    if let Some(rest) = strip_prefix_ci(value, "ends with ") {
-        if let Some((needle, haystack)) = split_once_ci(rest.trim(), " in ") {
-            return Some(Expression::BuiltinCall {
-                name: "ends_with_text".to_string(),
-                arguments: vec![
-                    parse_expression(haystack.trim()),
-                    parse_expression(needle.trim()),
-                ],
-            });
-        }
     }
 
     // deterministic ISO date helpers
     if let Some(rest) = strip_prefix_ci(value, "date from ") {
         return Some(unary_builtin("date_parse", rest));
     }
-    if let Some(rest) = strip_prefix_ci(value, "add ") {
-        if let Some((days, date)) = split_once_ci(rest.trim(), " days to ") {
+    if let Some(rest) = strip_prefix_ci(value, "the date ") {
+        if let Some((days, date)) = split_once_ci_outside_quotes(rest, " days after ")
+            .or_else(|| split_once_ci_outside_quotes(rest, " day after "))
+        {
             return Some(Expression::BuiltinCall {
-                name: "date_add_days".to_string(),
-                arguments: vec![parse_expression(date.trim()), parse_expression(days.trim())],
+                name: "date_add_days".into(),
+                arguments: vec![parse_expression(date), parse_expression(days)],
             });
         }
     }
@@ -8722,9 +8210,9 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
         }
     }
 
-    // UTF-8 byte length of text, byte count of a bytes value, or item count of a list.
-    if let Some(rest) = strip_prefix_ci(value, "length of ") {
-        return Some(unary_builtin("length", rest));
+    // List cardinality is expressed with count of.
+    if let Some(rest) = strip_prefix_ci(value, "byte length of ") {
+        return Some(unary_builtin("byte_length", rest));
     }
     if let Some(rest) = strip_prefix_ci(value, "type of ") {
         return Some(unary_builtin("type_of", rest));
@@ -8764,32 +8252,22 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    // minimum/min of X
+    // minimum of X
     if let Some(rest) = strip_prefix_ci(value, "minimum of ") {
         return Some(Expression::BuiltinCall {
             name: "minimum".to_string(),
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    if let Some(rest) = strip_prefix_ci(value, "min of ") {
-        return Some(Expression::BuiltinCall {
-            name: "minimum".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
-    }
-    // maximum/max of X
+
+    // maximum of X
     if let Some(rest) = strip_prefix_ci(value, "maximum of ") {
         return Some(Expression::BuiltinCall {
             name: "maximum".to_string(),
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    if let Some(rest) = strip_prefix_ci(value, "max of ") {
-        return Some(Expression::BuiltinCall {
-            name: "maximum".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
-    }
+
     // sum of X / average of X (previously fell through to field access and
     // silently evaluated to null; DEVL-134 makes them real and exact over
     // decimals/fractions)
@@ -8799,53 +8277,33 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    for prefix in ["average of ", "avg of "] {
-        if let Some(rest) = strip_prefix_ci(value, prefix) {
-            return Some(Expression::BuiltinCall {
-                name: "average".to_string(),
-                arguments: vec![parse_expression(rest.trim())],
-            });
-        }
+    if let Some(rest) = strip_prefix_ci(value, "average of ") {
+        return Some(unary_builtin("average", rest));
     }
-    // uppercase of X / uppercase X
+    // uppercase of X
     if let Some(rest) = strip_prefix_ci(value, "uppercase of ") {
         return Some(Expression::BuiltinCall {
             name: "uppercase".to_string(),
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    if let Some(rest) = strip_prefix_ci(value, "uppercase ") {
-        return Some(Expression::BuiltinCall {
-            name: "uppercase".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
-    }
-    // lowercase of X / lowercase X
+
+    // lowercase of X
     if let Some(rest) = strip_prefix_ci(value, "lowercase of ") {
         return Some(Expression::BuiltinCall {
             name: "lowercase".to_string(),
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    if let Some(rest) = strip_prefix_ci(value, "lowercase ") {
-        return Some(Expression::BuiltinCall {
-            name: "lowercase".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
-    }
-    // trim of X / trim X
+
+    // trim of X
     if let Some(rest) = strip_prefix_ci(value, "trim of ") {
         return Some(Expression::BuiltinCall {
             name: "trim".to_string(),
             arguments: vec![parse_expression(rest.trim())],
         });
     }
-    if let Some(rest) = strip_prefix_ci(value, "trim ") {
-        return Some(Expression::BuiltinCall {
-            name: "trim".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
-    }
+
     // Numeric tower (DEVL-134).
     // decimal of X (dynamic conversion) / decimal <literal> (exact at compile
     // time, straight from the source digits so 19.99 means 19.99).
@@ -8873,10 +8331,7 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
                 },
             });
         }
-        return Some(Expression::BuiltinCall {
-            name: "to_decimal".to_string(),
-            arguments: vec![parse_expression(rest)],
-        });
+        return Some(retired("Use decimal of for a calculated value"));
     }
     // fraction A over B (folded to an exact literal when both are integers)
     if let Some(rest) = strip_prefix_ci(value, "fraction ") {
@@ -8932,13 +8387,6 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
                 }
             }
         }
-    }
-    // round of X / round X
-    if let Some(rest) = strip_prefix_ci(value, "round of ") {
-        return Some(Expression::BuiltinCall {
-            name: "round".to_string(),
-            arguments: vec![parse_expression(rest.trim())],
-        });
     }
     if let Some(rest) = strip_prefix_ci(value, "round ") {
         return Some(Expression::BuiltinCall {
@@ -9047,6 +8495,13 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
         }
     }
     // join X with Y
+    if let Some(rest) = strip_prefix_ci(value, "join bytes ") {
+        let (left, right) = split_once_ci_outside_quotes(rest, " with ")?;
+        return Some(Expression::BuiltinCall {
+            name: "join_bytes".into(),
+            arguments: vec![parse_expression(left), parse_expression(right)],
+        });
+    }
     if let Some(rest) = strip_prefix_ci(value, "join ") {
         if let Some((list, separator)) = split_once_ci(rest.trim(), " with ") {
             return Some(Expression::BuiltinCall {
@@ -9140,31 +8595,29 @@ fn parse_builtin_call(value: &str) -> Option<Expression> {
     None
 }
 
-/// `is empty` is missing-or-zero-length text. `is blank` is that, or text
-/// whose only characters are whitespace.
+/// Keep absence, empty collections and whitespace distinct.
 fn text_emptiness(target: &str, blank: bool) -> Expression {
-    let subject = parse_expression(target.trim());
-    let compared = if blank {
-        Expression::BuiltinCall {
-            name: "trim".to_string(),
-            arguments: vec![subject.clone()],
-        }
-    } else {
-        subject.clone()
-    };
-    Expression::LogicalOr {
-        left: Box::new(Expression::IsMissing(Box::new(subject))),
-        right: Box::new(Expression::Comparison {
-            operator: ComparisonOperator::Equals,
-            left: Box::new(compared),
-            right: Box::new(Expression::Literal(json!(""))),
-        }),
-    }
+    unary_builtin(if blank { "is_blank" } else { "is_empty" }, target)
 }
 
 fn parse_condition_expression(raw: &str) -> Expression {
     let value = raw.trim();
 
+    if let Some(condition) = procedure::member_condition(value) {
+        return condition;
+    }
+    for phrase in [
+        " greater than or equal to ",
+        " less than or equal to ",
+        " not equals ",
+        " does not contain ",
+        " does not equal ",
+        " matches pattern ",
+    ] {
+        if split_once_ci_outside_quotes(value, phrase).is_some() {
+            return retired("Use is at least, is at most, is not, or matches the pattern");
+        }
+    }
     // Split on ` or ` (lowest precedence)
     if let Some((left, right)) = split_once_ci_outside_quotes(value, " or ") {
         return Expression::LogicalOr {
@@ -9189,7 +8642,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <record> has fields <a, b, c>
-    if let Some((record, fields_text)) = split_once_ci(value, " has fields ") {
+    if let Some((record, fields_text)) = split_once_ci_outside_quotes(value, " has fields ") {
         return Expression::BuiltinCall {
             name: "has_fields".to_string(),
             arguments: vec![
@@ -9200,7 +8653,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <record> has field <a>
-    if let Some((record, field_text)) = split_once_ci(value, " has field ") {
+    if let Some((record, field_text)) = split_once_ci_outside_quotes(value, " has field ") {
         return Expression::BuiltinCall {
             name: "has_fields".to_string(),
             arguments: vec![
@@ -9210,23 +8663,27 @@ fn parse_condition_expression(raw: &str) -> Expression {
         };
     }
 
+    if let Some((text, pattern)) = split_once_ci_outside_quotes(value, " matches the wildcard ") {
+        return Expression::BuiltinCall {
+            name: "wildcard_test".into(),
+            arguments: vec![parse_expression(text), parse_expression(pattern)],
+        };
+    }
     // <text> matches the pattern <regex> [ignoring case] (DEVL-133)
-    for needle in [" matches the pattern ", " matches pattern "] {
-        if let Some((text, pattern)) = split_once_ci_outside_quotes(value, needle) {
-            let (pattern, flags) = strip_ignoring_case(pattern);
-            return regex_builtin(
-                "regex_test",
-                vec![
-                    parse_expression(text.trim()),
-                    parse_expression(pattern.trim()),
-                ],
-                flags,
-            );
-        }
+    if let Some((text, pattern)) = split_once_ci_outside_quotes(value, " matches the pattern ") {
+        let (pattern, flags) = strip_ignoring_case(pattern);
+        return regex_builtin(
+            "regex_test",
+            vec![
+                parse_expression(text.trim()),
+                parse_expression(pattern.trim()),
+            ],
+            flags,
+        );
     }
 
     // <record> matches shape <shape_record>
-    if let Some((record, shape)) = split_once_ci(value, " matches shape ") {
+    if let Some((record, shape)) = split_once_ci_outside_quotes(value, " matches shape ") {
         return Expression::BuiltinCall {
             name: "matches_shape".to_string(),
             arguments: vec![
@@ -9236,19 +8693,16 @@ fn parse_condition_expression(raw: &str) -> Expression {
         };
     }
 
-    // <record> matches schema <schema_record>
-    if let Some((record, schema)) = split_once_ci(value, " matches schema ") {
-        return Expression::BuiltinCall {
-            name: "matches_shape".to_string(),
-            arguments: vec![
-                parse_expression(record.trim()),
-                parse_expression(schema.trim()),
-            ],
-        };
+    if let Some(subject) = strip_suffix_ci(value, ", ignoring case") {
+        if let Some((left, right)) = split_once_ci_outside_quotes(subject, " contains ") {
+            return Expression::Contains {
+                left: Box::new(unary_builtin("lowercase", left)),
+                right: Box::new(unary_builtin("lowercase", right)),
+            };
+        }
     }
-
     // <X> contains <Y>
-    if let Some((left, right)) = split_once_ci(value, " contains ") {
+    if let Some((left, right)) = split_once_ci_outside_quotes(value, " contains ") {
         return Expression::Contains {
             left: Box::new(parse_expression(left.trim())),
             right: Box::new(parse_expression(right.trim())),
@@ -9256,7 +8710,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <X> starts with <Y>
-    if let Some((left, right)) = split_once_ci(value, " starts with ") {
+    if let Some((left, right)) = split_once_ci_outside_quotes(value, " starts with ") {
         return Expression::StartsWith {
             left: Box::new(parse_expression(left.trim())),
             right: Box::new(parse_expression(right.trim())),
@@ -9264,7 +8718,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <X> ends with <Y>
-    if let Some((left, right)) = split_once_ci(value, " ends with ") {
+    if let Some((left, right)) = split_once_ci_outside_quotes(value, " ends with ") {
         return Expression::EndsWith {
             left: Box::new(parse_expression(left.trim())),
             right: Box::new(parse_expression(right.trim())),
@@ -9273,9 +8727,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
 
     // <X> is [not] empty / blank. Checked before bare "is" and "is not" so
     // "note is not empty" is a predicate, not a comparison with a name.
-    // empty: missing, or text of length 0. blank: missing, or text that is
-    // empty or only whitespace. Numbers, booleans, lists, and records are
-    // neither.
+    // Empty checks cardinality. Blank checks text. Missing checks absence.
     if let Some(target) = strip_suffix_ci(value, " is not blank") {
         return Expression::LogicalNot {
             operand: Box::new(text_emptiness(target, true)),
@@ -9309,7 +8761,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <X> is in <Y>
-    if let Some((left, right)) = split_once_ci(value, " is in ") {
+    if let Some((left, right)) = split_once_ci_outside_quotes(value, " is in ") {
         return Expression::IsIn {
             value: Box::new(parse_expression(left.trim())),
             collection: Box::new(parse_expression(right.trim())),
@@ -9317,7 +8769,7 @@ fn parse_condition_expression(raw: &str) -> Expression {
     }
 
     // <X> is not <Y>
-    if let Some((left, right)) = split_once_ci(value, " is not ") {
+    if let Some((left, right)) = split_once_ci_outside_quotes(value, " is not ") {
         return Expression::Comparison {
             operator: ComparisonOperator::NotEquals,
             left: Box::new(parse_expression(left.trim())),
@@ -9325,42 +8777,14 @@ fn parse_condition_expression(raw: &str) -> Expression {
         };
     }
 
-    // Standard comparison operators.
-    // Compound " is X" forms must come before bare " is " so that
-    // "x is greater than 3" matches as x > 3, not x_is == "greater than 3".
     for (needle, operator) in [
-        (
-            " is greater than or equal to ",
-            ComparisonOperator::GreaterOrEqual,
-        ),
-        (
-            " is less than or equal to ",
-            ComparisonOperator::LessOrEqual,
-        ),
         (" is greater than ", ComparisonOperator::GreaterThan),
         (" is less than ", ComparisonOperator::LessThan),
         (" is at least ", ComparisonOperator::GreaterOrEqual),
         (" is at most ", ComparisonOperator::LessOrEqual),
-        (
-            " greater than or equal to ",
-            ComparisonOperator::GreaterOrEqual,
-        ),
-        (" less than or equal to ", ComparisonOperator::LessOrEqual),
-        (" not equals ", ComparisonOperator::NotEquals),
-        (" greater than ", ComparisonOperator::GreaterThan),
-        (" less than ", ComparisonOperator::LessThan),
-        (" at least ", ComparisonOperator::GreaterOrEqual),
-        (" at most ", ComparisonOperator::LessOrEqual),
         (" equals ", ComparisonOperator::Equals),
-        (" is ", ComparisonOperator::Equals),
-        (">=", ComparisonOperator::GreaterOrEqual),
-        ("<=", ComparisonOperator::LessOrEqual),
-        ("!=", ComparisonOperator::NotEquals),
-        ("==", ComparisonOperator::Equals),
-        (">", ComparisonOperator::GreaterThan),
-        ("<", ComparisonOperator::LessThan),
     ] {
-        if let Some((left, right)) = split_once_ci(value, needle) {
+        if let Some((left, right)) = split_once_ci_outside_quotes(value, needle) {
             return Expression::Comparison {
                 operator,
                 left: Box::new(parse_expression(left.trim())),
@@ -9369,6 +8793,21 @@ fn parse_condition_expression(raw: &str) -> Expression {
         }
     }
 
+    if split_once_ci_outside_quotes(value, " matches ").is_some() {
+        return retired("Specify matches the wildcard, matches the pattern, or matches shape");
+    }
+    if [
+        " is ",
+        " at least ",
+        " at most ",
+        " greater than ",
+        " less than ",
+    ]
+    .iter()
+    .any(|p| split_once_ci_outside_quotes(value, p).is_some())
+    {
+        return retired("Use equals for equality and is at least or is at most for bounds");
+    }
     parse_expression(value)
 }
 
@@ -9417,21 +8856,13 @@ fn split_binary_expression(value: &str) -> Option<(&str, BinaryOperator, &str)> 
         (" bitwise and ", BinaryOperator::BitAnd),
         (" shifted right by ", BinaryOperator::ShiftRight),
         (" shifted left by ", BinaryOperator::ShiftLeft),
-        (" plus ", BinaryOperator::Add),
+        (" plus ", BinaryOperator::NumericAdd),
         (" minus ", BinaryOperator::Subtract),
-        (" + ", BinaryOperator::Add),
-        (" - ", BinaryOperator::Subtract),
         (" integer divided by ", BinaryOperator::IntDivide),
         (" divided by ", BinaryOperator::Divide),
         (" modulo ", BinaryOperator::Modulo),
         (" times ", BinaryOperator::Multiply),
-        (" // ", BinaryOperator::IntDivide),
-        (" / ", BinaryOperator::Divide),
-        (" % ", BinaryOperator::Modulo),
-        (" * ", BinaryOperator::Multiply),
         (" to the power of ", BinaryOperator::Power),
-        (" ** ", BinaryOperator::Power),
-        (" ^ ", BinaryOperator::Power),
     ] {
         // Skip operator substrings that fall inside quoted string literals, so
         // e.g. `name plus " / " plus tier` concatenates rather than being split
@@ -9466,13 +8897,6 @@ fn leading_spaces(value: &str) -> usize {
     value.chars().take_while(|ch| *ch == ' ').count()
 }
 
-fn starts_with_lowercase_name(value: &str) -> bool {
-    value
-        .chars()
-        .next()
-        .is_some_and(|ch| ch.is_ascii_lowercase())
-}
-
 fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     text.get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
@@ -9490,78 +8914,35 @@ fn strip_suffix_ci<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
 }
 
 /// Parse: `["model"] with <prompt> [expecting json] as <dest>`
-fn parse_ask_the_model(
-    rest: &str,
-    line: &str,
-    line_number: usize,
-) -> Result<Statement, CompileError> {
-    let mut work = rest.trim();
-    let mut model: Option<String> = None;
-    if let Some((quoted, after)) = quoted_prefix(work) {
-        model = Some(quoted);
-        work = after.trim();
-    }
-    let work = strip_prefix_ci(work, "with ").ok_or_else(|| {
-        CompileError::single(
-            line_number,
-            "Expected `Ask the model with <prompt> as <name>`",
-            line,
-        )
-    })?;
-    let (prompt_part, dest_part) = split_once_ci_outside_quotes(work, " as ").ok_or_else(|| {
-        CompileError::single(
-            line_number,
-            "Expected `as <name>` after Ask the model prompt",
-            line,
-        )
-    })?;
-    let mut prompt_text = prompt_part.trim();
-    let mut expect_json = false;
-    if let Some(before) = strip_suffix_ci(prompt_text, " expecting json") {
-        expect_json = true;
-        prompt_text = before.trim();
-    }
-    let prompt = parse_expression(prompt_text);
-    Ok(statement(
-        line_number,
-        line,
-        StatementKind::LlmComplete {
-            prompt,
-            dest: sanitize_name(dest_part.trim()),
-            model,
-            provider: None,
-            expect_json,
-        },
-    ))
-}
-
-/// Parse: `[between <low> and <high>] as <dest>`
 fn parse_random_draw(
     rest: &str,
     line: &str,
     line_number: usize,
 ) -> Result<Statement, CompileError> {
-    let (range_or_empty, dest) = split_once_ci_outside_quotes(rest, " as ").ok_or_else(|| {
+    let invalid = || {
         CompileError::single(
             line_number,
-            "Expected `Draw a random number as <name>`",
+            "Expected Draw a random number [between <low> and <high>] as <name>",
             line,
         )
-    })?;
-    let mut low = None;
-    let mut high = None;
-    let range = range_or_empty.trim();
-    if let Some(between) = strip_prefix_ci(range, "between ") {
-        if let Some((low_text, high_text)) = split_once_ci_outside_quotes(between, " and ") {
-            low = Some(parse_expression(low_text.trim()));
-            high = Some(parse_expression(high_text.trim()));
+    };
+    let (low, high, dest) = if let Some(dest) = strip_prefix_ci(rest, "as ") {
+        (None, None, dest)
+    } else {
+        let between = strip_prefix_ci(rest, "between ").ok_or_else(invalid)?;
+        let (range, dest) = split_once_ci_outside_quotes(between, " as ").ok_or_else(invalid)?;
+        let (low, high) = split_once_ci_outside_quotes(range, " and ").ok_or_else(invalid)?;
+        if low.trim().is_empty() || high.trim().is_empty() {
+            return Err(invalid());
         }
-    } else if !range.is_empty() {
-        return Err(CompileError::single(
-            line_number,
-            "Expected `Draw a random number as <name>` or `... between <low> and <high> as <name>`",
-            line,
-        ));
+        (
+            Some(parse_expression(low.trim())),
+            Some(parse_expression(high.trim())),
+            dest,
+        )
+    };
+    if dest.trim().is_empty() {
+        return Err(invalid());
     }
     Ok(statement(
         line_number,
@@ -9579,33 +8960,6 @@ fn split_once_ci<'a>(text: &'a str, needle: &str) -> Option<(&'a str, &'a str)> 
     let needle_lower = needle.to_ascii_lowercase();
     let index = lower.find(&needle_lower)?;
     Some((&text[..index], &text[index + needle.len()..]))
-}
-
-/// Splits a `Set` statement body into its target and value, absorbing the
-/// filler that can sit between them (DEVL-126): `equal to`, `equals`, `to be`,
-/// or a bare `to`. The earliest delimiter in the string wins so that a value
-/// which itself contains `equals` (a comparison) still binds correctly; ties
-/// at the same position are broken toward the longer delimiter so that
-/// `... equal to ...` is not mistaken for a bare `to`.
-fn split_set_target_value(text: &str) -> Option<(&str, &str)> {
-    const DELIMITERS: &[&str] = &[" equal to ", " to be ", " equals ", " to "];
-    let lower = text.to_ascii_lowercase();
-    let mut best: Option<(usize, &str)> = None;
-    for delimiter in DELIMITERS {
-        if let Some(pos) = lower.find(delimiter) {
-            let take = match best {
-                None => true,
-                Some((best_pos, best_delim)) => {
-                    pos < best_pos || (pos == best_pos && delimiter.len() > best_delim.len())
-                }
-            };
-            if take {
-                best = Some((pos, delimiter));
-            }
-        }
-    }
-    let (pos, delimiter) = best?;
-    Some((&text[..pos], &text[pos + delimiter.len()..]))
 }
 
 /// Returns the first `[` or `]` that appears outside of a double-quoted
@@ -9901,7 +9255,7 @@ mod tests {
 
         assert_eq!(
             package["source_hash"],
-            json!("4f433a864e91ec9616bce835e465d867b0ea534bc2b9fca1fffac6aeb6444321")
+            json!("e840acd305204f64bd5568b584061cc72028fec447e7821093bd981126219bea")
         );
         assert_eq!(
             package["constant_pool"],
@@ -9922,7 +9276,7 @@ mod tests {
                 "STORE",
                 "LOAD",
                 "LOAD",
-                "ADD",
+                "NUMERIC_ADD",
                 "STORE",
                 "LOAD",
                 "CONST",
@@ -9930,7 +9284,7 @@ mod tests {
                 "JUMP_IF_FALSE",
                 "LOAD",
                 "CONST",
-                "ADD",
+                "NUMERIC_ADD",
                 "STORE",
                 "LOAD",
                 "PRINT",
@@ -9947,7 +9301,7 @@ mod tests {
                 {
                     "kind": "input",
                     "line": 1,
-                    "source_text": "Ask \"Customer tier?\" as customer tier",
+                    "source_text": "Get customer tier from the caller with prompt \"Customer tier?\"",
                     "target": "customer_tier"
                 },
                 {
@@ -9967,7 +9321,7 @@ mod tests {
     #[test]
     fn reports_unsupported_lines_with_source_location() {
         let error = compile_source(
-            "Read XLSX cell \"Summary!B2\" as site name\n@@@unsupported gibberish###",
+            "Read cell \"B2\" from worksheet \"Summary\" as site name\n@@@unsupported gibberish###",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -9986,7 +9340,7 @@ mod tests {
     #[test]
     fn parses_while_loop() {
         let source =
-            "counter equals 0\nWhile counter less than 10:\n  counter equals counter plus 1";
+            "Set counter to 0\nWhile counter is less than 10:\n  Set counter to counter plus 1";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         // Should contain: CONST, STORE (counter=0), then loop: LOAD, CONST, LT, JUMP_IF_FALSE, LOAD, CONST, ADD, STORE, JUMP, RETURN
@@ -10005,7 +9359,7 @@ mod tests {
 
     #[test]
     fn parses_until_loop() {
-        let source = "done equals false\nUntil done is true:\n  done equals true";
+        let source = "Set done to false\nUntil done equals true:\n  Set done to true";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"NOT".to_string()));
@@ -10015,7 +9369,7 @@ mod tests {
 
     #[test]
     fn parses_for_each() {
-        let source = "items equals list of 1, 2, 3\nFor each item in items:\n  Print item";
+        let source = "Set items to list of 1, 2, 3\nFor each item in items:\n  Show item";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"LIST_LEN".to_string()));
@@ -10027,14 +9381,14 @@ mod tests {
 
     #[test]
     fn parses_break_and_continue() {
-        let source = "While true:\n  break";
+        let source = "While true:\n  stop loop";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         // break emits a JUMP
         let jump_count = ops.iter().filter(|op| op.as_str() == "JUMP").count();
         assert!(jump_count >= 2); // one for break, one for loop back
 
-        let source2 = "While true:\n  continue";
+        let source2 = "While true:\n  start next iteration";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         let jump_count2 = ops2.iter().filter(|op| op.as_str() == "JUMP").count();
@@ -10043,7 +9397,7 @@ mod tests {
 
     #[test]
     fn parses_if_otherwise() {
-        let source = "If x is 1:\n  Print \"yes\"\nOtherwise:\n  Print \"no\"";
+        let source = "If x equals 1:\n  Show \"yes\"\nOtherwise:\n  Show \"no\"";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         // Should have JUMP_IF_FALSE, PRINT, JUMP, PRINT, RETURN
@@ -10055,7 +9409,7 @@ mod tests {
 
     #[test]
     fn parses_conditional_assignment() {
-        let source = "x equals 10 if y > 5";
+        let source = "If y is greater than 5:\n  Set x to 10";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"JUMP_IF_FALSE".to_string()));
@@ -10070,7 +9424,7 @@ mod tests {
         let ops = opcodes(&package);
         assert!(ops.contains(&"FAIL".to_string()));
 
-        let source2 = "Require x greater than 0 otherwise fail with \"x must be positive\"";
+        let source2 = "Require x is greater than 0 otherwise fail with \"x must be positive\"";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"NOT".to_string()));
@@ -10085,7 +9439,7 @@ mod tests {
         let ops = opcodes(&package);
         assert!(ops.contains(&"LIST_APPEND".to_string()));
 
-        let source2 = "Pop from my_list and save as last_item";
+        let source2 = "Remove last item from my_list and save as last_item";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"LIST_POP".to_string()));
@@ -10093,7 +9447,7 @@ mod tests {
 
     #[test]
     fn parses_boolean_and_nil_literals() {
-        let source = "x equals true\ny equals false\nz equals nil";
+        let source = "Set x to true\nSet y to false\nSet z to null";
         let package = compile_ok(source);
         assert!(package["constant_pool"]
             .as_array()
@@ -10111,12 +9465,12 @@ mod tests {
 
     #[test]
     fn parses_logical_operators() {
-        let source = "If x > 0 and y > 0:\n  Print \"both positive\"";
+        let source = "If x is greater than 0 and y is greater than 0:\n  Show \"both positive\"";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"AND".to_string()));
 
-        let source2 = "If a is 1 or b is 2:\n  Print \"one matches\"";
+        let source2 = "If a equals 1 or b equals 2:\n  Show \"one matches\"";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"OR".to_string()));
@@ -10124,7 +9478,7 @@ mod tests {
 
     #[test]
     fn parses_list_literal() {
-        let source = "colors equals list of \"red\", \"green\", \"blue\"";
+        let source = "Set colors to list of \"red\", \"green\", \"blue\"";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"LIST_BUILD".to_string()));
@@ -10132,7 +9486,7 @@ mod tests {
 
     #[test]
     fn parses_record_literal() {
-        let source = "person equals record with \"Alice\" as name and 30 as age";
+        let source = "Create a record named person:\n  name: \"Alice\"\n  age: 30";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"RECORD_BUILD".to_string()));
@@ -10140,17 +9494,17 @@ mod tests {
 
     #[test]
     fn parses_builtin_calls() {
-        let source = "n equals count of items";
+        let source = "Set n to count of items";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"CALL_BUILTIN".to_string()));
 
-        let source2 = "f equals first of items";
+        let source2 = "Set f to first of items";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"CALL_BUILTIN".to_string()));
 
-        let source3 = "u equals uppercase name";
+        let source3 = "Set u to uppercase of name";
         let package3 = compile_ok(source3);
         let ops3 = opcodes(&package3);
         assert!(ops3.contains(&"CALL_BUILTIN".to_string()));
@@ -10158,7 +9512,7 @@ mod tests {
 
     #[test]
     fn parses_field_access() {
-        let source = "n equals name of person";
+        let source = "Set n to name of person";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"FIELD_GET".to_string()));
@@ -10166,17 +9520,17 @@ mod tests {
 
     #[test]
     fn parses_string_comparisons() {
-        let source = "If name contains \"test\":\n  Print \"found\"";
+        let source = "If name contains \"test\":\n  Show \"found\"";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"STR_CONTAINS".to_string()));
 
-        let source2 = "If name starts with \"pre\":\n  Print \"starts\"";
+        let source2 = "If name starts with \"pre\":\n  Show \"starts\"";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"STR_STARTS_WITH".to_string()));
 
-        let source3 = "If name ends with \"end\":\n  Print \"ends\"";
+        let source3 = "If name ends with \"end\":\n  Show \"ends\"";
         let package3 = compile_ok(source3);
         let ops3 = opcodes(&package3);
         assert!(ops3.contains(&"STR_ENDS_WITH".to_string()));
@@ -10185,13 +9539,13 @@ mod tests {
     #[test]
     fn parses_record_shape_conditions() {
         let package = compile_ok(
-            "invoice equals record with 1200 as amount\nRequire invoice has fields amount, status",
+            "Create a record named invoice:\n  amount: 1200\nRequire invoice has fields amount, status",
         );
         let ops = opcodes(&package);
         assert!(ops.contains(&"CALL_BUILTIN".to_string()));
 
         let package2 = compile_ok(
-            "invoice equals record with 1200 as amount\nshape equals record with \"number\" as amount\nRequire invoice matches shape shape",
+            "Create a record named invoice:\n  amount: 1200\nCreate a record named shape:\n  amount: \"number\"\nRequire invoice matches shape shape",
         );
         let ops2 = opcodes(&package2);
         assert!(ops2.contains(&"CALL_BUILTIN".to_string()));
@@ -10211,8 +9565,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_bind() {
-        let source = "Alias source as target";
+    fn parses_named_copy() {
+        let source = "Set target to source";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         assert!(ops.contains(&"LOAD".to_string()));
@@ -10229,15 +9583,15 @@ mod tests {
 
     #[test]
     fn parses_load_and_extract() {
-        let source = "Load \"data.txt\" as doc";
+        let source = "Read text from \"data.txt\" as doc";
         let package = compile_ok(source);
         let ops = opcodes(&package);
-        assert!(ops.contains(&"LOAD_FILE".to_string()));
+        assert!(ops.contains(&"READ_FILE".to_string()));
 
-        let source2 = "Find total amount and save as amount";
+        let source2 = "Set amount to total amount of document";
         let package2 = compile_ok(source2);
         let ops2 = opcodes(&package2);
-        assert!(ops2.contains(&"EXTRACT".to_string()));
+        assert!(ops2.contains(&"FIELD_GET".to_string()));
     }
 
     #[test]
@@ -10258,13 +9612,14 @@ mod tests {
         let package4 = compile_ok("Append \"line\" to file \"out.txt\"");
         assert_eq!(package4["instructions"][2]["mode"], json!("append"));
 
-        let package5 = compile_ok("Overwrite \"fresh\" to \"out.txt\"");
+        let package5 = compile_ok("Overwrite \"fresh\" to file \"out.txt\"");
         assert_eq!(package5["instructions"][2]["mode"], json!("overwrite"));
     }
 
     #[test]
     fn parses_multiline_input_helpers() {
-        let package = compile_ok("Ask multiline \"Paste details\" as details");
+        let package =
+            compile_ok("Get multiline details from the caller with prompt \"Paste details\"");
         assert_eq!(
             package["instructions"][1]["input_source"],
             json!("multiline_prompt")
@@ -10319,11 +9674,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_route() {
-        let source = "Route invoice to approved_queue";
-        let package = compile_ok(source);
-        let ops = opcodes(&package);
-        assert!(ops.contains(&"ROUTE".to_string()));
+    fn retired_route_is_rejected() {
+        compile_err("Route invoice to approved_queue");
     }
 
     #[test]
@@ -10331,7 +9683,7 @@ mod tests {
         // Import is resolved at compile time. Without a real file on disk,
         // it produces a compile error (import not found). Test the parse
         // path directly instead.
-        let program = parse_only("Import \"shared/helpers.dvl\"\nx equals 1");
+        let program = parse_only("Import \"shared/helpers.dvl\"\nSet x to 1");
         assert_eq!(program.statements.len(), 2);
         match &program.statements[0].kind {
             StatementKind::Import { path } => assert_eq!(path, "shared/helpers.dvl"),
@@ -10341,7 +9693,7 @@ mod tests {
 
     #[test]
     fn parses_triggers() {
-        let program = parse_only("Every day at 9am:\n  Print \"hello\"");
+        let program = parse_only("Every day at 9am:\n  Show \"hello\"");
         assert_eq!(program.statements.len(), 1);
         match &program.statements[0].kind {
             StatementKind::Trigger {
@@ -10354,7 +9706,7 @@ mod tests {
             other => panic!("Expected Trigger, got {:?}", other),
         }
 
-        let program2 = parse_only("When new document arrives:\n  Print \"got it\"");
+        let program2 = parse_only("When new document arrives:\n  Show \"got it\"");
         assert_eq!(program2.statements.len(), 1);
         match &program2.statements[0].kind {
             StatementKind::Trigger {
@@ -10424,7 +9776,7 @@ mod tests {
 
     #[test]
     fn parses_class_declaration() {
-        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    wages equals hours worked times hourly rate\n    respond with wages";
+        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    Set wages to hours worked times hourly rate\n    Return wages";
         let result = parse_class_source(source).expect("parses");
         assert_eq!(result.module_name, "HR");
         assert_eq!(result.class_name, "Payroll Calculator");
@@ -10433,7 +9785,7 @@ mod tests {
 
     #[test]
     fn parses_class_with_method() {
-        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    wages equals hours worked times hourly rate\n    respond with wages";
+        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    Set wages to hours worked times hourly rate\n    Return wages";
         let result = parse_class_source(source).expect("parses");
         assert_eq!(result.methods.len(), 1);
         assert_eq!(result.methods[0].name, "calculate wages");
@@ -10443,7 +9795,7 @@ mod tests {
 
     #[test]
     fn parses_private_method() {
-        let source = "Operations's Invoice Reviewer:\n  review invoice using invoice amount:\n    review_needed equals false\n    respond with review_needed\n\n  privately escalation label using review needed:\n    escalation_label equals \"standard\"\n    respond with escalation_label";
+        let source = "Operations's Invoice Reviewer:\n  review invoice using invoice amount:\n    Set review_needed to false\n    Return review_needed\n\n  privately escalation label using review needed:\n    Set escalation_label to \"standard\"\n    Return escalation_label";
         let result = parse_class_source(source).expect("parses");
         assert_eq!(result.methods.len(), 2);
         assert!(!result.methods[0].is_private);
@@ -10453,7 +9805,7 @@ mod tests {
 
     #[test]
     fn parses_method_with_params() {
-        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    wages equals hours worked times hourly rate\n    respond with wages";
+        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    Set wages to hours worked times hourly rate\n    Return wages";
         let result = parse_class_source(source).expect("parses");
         assert_eq!(
             result.methods[0].params,
@@ -10462,8 +9814,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_respond_with() {
-        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    wages equals hours worked times hourly rate\n    respond with wages";
+    fn parses_method_return() {
+        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    Set wages to hours worked times hourly rate\n    Return wages";
         let result = parse_class_source(source).expect("parses");
         assert!(result.methods[0].return_value.is_some());
         match &result.methods[0].return_value {
@@ -10474,7 +9826,7 @@ mod tests {
 
     #[test]
     fn parses_class_with_inheritance() {
-        let source = "Finance's Senior Calculator based on HR's Payroll Calculator:\n  apply bonus using base:\n    result equals base times 2\n    respond with result";
+        let source = "Finance's Senior Calculator based on HR's Payroll Calculator:\n  apply bonus using base:\n    Set result to base times 2\n    Return result";
         let result = parse_class_source(source).expect("parses");
         assert_eq!(result.module_name, "Finance");
         assert_eq!(result.class_name, "Senior Calculator");
@@ -10486,7 +9838,7 @@ mod tests {
 
     #[test]
     fn compiles_simple_class_method() {
-        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    wages equals hours worked times hourly rate\n    respond with wages";
+        let source = "HR's Payroll Calculator:\n  calculate wages using hours worked and hourly rate:\n    Set wages to hours worked times hourly rate\n    Return wages";
         let package = compile_ok(source);
         let ops = opcodes(&package);
         // Should have LOAD (params), MUL, STORE (wages), LOAD (wages), STORE (__return__), RETURN, RETURN
@@ -10519,17 +9871,8 @@ mod tests {
 
     #[test]
     fn parses_slash_inside_string_literal_as_concat_not_division() {
-        // A "/" inside a quoted literal must not be split as the division
-        // operator when the literal is an operand of `plus`.
-        let expr = parse_expression("a plus \" / \" plus b");
-        match expr {
-            Expression::Binary { operator, .. } => assert!(
-                matches!(operator, BinaryOperator::Add),
-                "expected concat (Add), got {:?}",
-                operator
-            ),
-            other => panic!("Expected Binary Add, got {:?}", other),
-        }
+        let result = compile_and_run_ok(r#"Respond with format "{} / {}" with 1, 2"#, json!({}));
+        assert_eq!(result["response"], "1 / 2");
     }
 
     #[test]
@@ -10552,71 +9895,112 @@ mod tests {
     #[test]
     fn parses_is_empty_and_is_blank_before_bare_is() {
         let empty = parse_condition_expression("note is empty");
-        assert!(matches!(empty, Expression::LogicalOr { .. }), "{empty:?}");
+        assert!(matches!(empty, Expression::BuiltinCall { .. }), "{empty:?}");
         let negated = parse_condition_expression("note is not blank");
         assert!(
             matches!(negated, Expression::LogicalNot { .. }),
             "{negated:?}"
         );
         let field = parse_condition_expression("address_line of extraction is empty");
-        assert!(matches!(field, Expression::LogicalOr { .. }), "{field:?}");
+        assert!(matches!(field, Expression::BuiltinCall { .. }), "{field:?}");
     }
 
-    // Value: protects=booleans, empty lists, and empty records are neither empty nor blank, empty text is not "not empty", and whitespace is not "not blank"; fails_when=false, [], or {} counts as empty or blank, or "is not empty" / "is not blank" is swapped or parsed as bare "is not"; why_new=existing assertions cover text, missing, and the number 0, and only the true side of "is not empty"; seam=none; no_claim=does not re-prove the text and number cases already asserted in this test
     #[test]
     fn is_empty_and_is_blank_distinguish_missing_whitespace_and_values() {
         let result = compile_and_run_ok(
             r#"
-empty_note equals ""
-blank_note equals "   "
-missing_note equals nil
-filled_note equals "billing"
-number_note equals 0
-empty_note_empty equals false
-empty_note_empty equals true if empty_note is empty
-blank_note_empty equals false
-blank_note_empty equals true if blank_note is empty
-blank_note_blank equals false
-blank_note_blank equals true if blank_note is blank
-missing_note_empty equals false
-missing_note_empty equals true if missing_note is empty
-missing_note_blank equals false
-missing_note_blank equals true if missing_note is blank
-filled_note_empty equals false
-filled_note_empty equals true if filled_note is empty
-filled_note_blank equals false
-filled_note_blank equals true if filled_note is blank
-filled_not_empty equals false
-filled_not_empty equals true if filled_note is not empty
-number_note_empty equals false
-number_note_empty equals true if number_note is empty
-number_note_blank equals false
-number_note_blank equals true if number_note is blank
-false_flag equals false
-true_flag equals true
-false_flag_empty equals false
-false_flag_empty equals true if false_flag is empty
-false_flag_blank equals false
-false_flag_blank equals true if false_flag is blank
-true_flag_empty equals false
-true_flag_empty equals true if true_flag is empty
-true_flag_blank equals false
-true_flag_blank equals true if true_flag is blank
-empty_list_empty equals false
-empty_list_empty equals true if empty_list is empty
-empty_list_blank equals false
-empty_list_blank equals true if empty_list is blank
-empty_record_empty equals false
-empty_record_empty equals true if empty_record is empty
-empty_record_blank equals false
-empty_record_blank equals true if empty_record is blank
-empty_not_empty equals false
-empty_not_empty equals true if empty_note is not empty
-blank_not_blank equals false
-blank_not_blank equals true if blank_note is not blank
-blank_not_empty equals false
-blank_not_empty equals true if blank_note is not empty
-Respond with record with empty_note_empty as empty_note_empty and blank_note_empty as blank_note_empty and blank_note_blank as blank_note_blank and missing_note_empty as missing_note_empty and missing_note_blank as missing_note_blank and filled_note_empty as filled_note_empty and filled_note_blank as filled_note_blank and filled_not_empty as filled_not_empty and number_note_empty as number_note_empty and number_note_blank as number_note_blank and false_flag_empty as false_flag_empty and false_flag_blank as false_flag_blank and true_flag_empty as true_flag_empty and true_flag_blank as true_flag_blank and empty_list_empty as empty_list_empty and empty_list_blank as empty_list_blank and empty_record_empty as empty_record_empty and empty_record_blank as empty_record_blank and empty_not_empty as empty_not_empty and blank_not_blank as blank_not_blank and blank_not_empty as blank_not_empty
+Set empty_note to ""
+Set blank_note to "   "
+Set missing_note to null
+Set filled_note to "billing"
+Set number_note to 0
+Set empty_note_empty to false
+If empty_note is empty:
+  Set empty_note_empty to true
+Set blank_note_empty to false
+If blank_note is empty:
+  Set blank_note_empty to true
+Set blank_note_blank to false
+If blank_note is blank:
+  Set blank_note_blank to true
+Set missing_note_empty to false
+If missing_note is empty:
+  Set missing_note_empty to true
+Set missing_note_blank to false
+If missing_note is blank:
+  Set missing_note_blank to true
+Set filled_note_empty to false
+If filled_note is empty:
+  Set filled_note_empty to true
+Set filled_note_blank to false
+If filled_note is blank:
+  Set filled_note_blank to true
+Set filled_not_empty to false
+If filled_note is not empty:
+  Set filled_not_empty to true
+Set number_note_empty to false
+If number_note is empty:
+  Set number_note_empty to true
+Set number_note_blank to false
+If number_note is blank:
+  Set number_note_blank to true
+Set false_flag to false
+Set true_flag to true
+Set false_flag_empty to false
+If false_flag is empty:
+  Set false_flag_empty to true
+Set false_flag_blank to false
+If false_flag is blank:
+  Set false_flag_blank to true
+Set true_flag_empty to false
+If true_flag is empty:
+  Set true_flag_empty to true
+Set true_flag_blank to false
+If true_flag is blank:
+  Set true_flag_blank to true
+Set empty_list_empty to false
+If empty_list is empty:
+  Set empty_list_empty to true
+Set empty_list_blank to false
+If empty_list is blank:
+  Set empty_list_blank to true
+Set empty_record_empty to false
+If empty_record is empty:
+  Set empty_record_empty to true
+Set empty_record_blank to false
+If empty_record is blank:
+  Set empty_record_blank to true
+Set empty_not_empty to false
+If empty_note is not empty:
+  Set empty_not_empty to true
+Set blank_not_blank to false
+If blank_note is not blank:
+  Set blank_not_blank to true
+Set blank_not_empty to false
+If blank_note is not empty:
+  Set blank_not_empty to true
+Respond with:
+  empty_note_empty: empty_note_empty
+  blank_note_empty: blank_note_empty
+  blank_note_blank: blank_note_blank
+  missing_note_empty: missing_note_empty
+  missing_note_blank: missing_note_blank
+  filled_note_empty: filled_note_empty
+  filled_note_blank: filled_note_blank
+  filled_not_empty: filled_not_empty
+  number_note_empty: number_note_empty
+  number_note_blank: number_note_blank
+  false_flag_empty: false_flag_empty
+  false_flag_blank: false_flag_blank
+  true_flag_empty: true_flag_empty
+  true_flag_blank: true_flag_blank
+  empty_list_empty: empty_list_empty
+  empty_list_blank: empty_list_blank
+  empty_record_empty: empty_record_empty
+  empty_record_blank: empty_record_blank
+  empty_not_empty: empty_not_empty
+  blank_not_blank: blank_not_blank
+  blank_not_empty: blank_not_empty
 "#,
             json!({
                 "empty_list": [],
@@ -10629,8 +10013,8 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
                 "empty_note_empty": true,
                 "blank_note_empty": false,
                 "blank_note_blank": true,
-                "missing_note_empty": true,
-                "missing_note_blank": true,
+                "missing_note_empty": false,
+                "missing_note_blank": false,
                 "filled_note_empty": false,
                 "filled_note_blank": false,
                 "filled_not_empty": true,
@@ -10640,9 +10024,9 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
                 "false_flag_blank": false,
                 "true_flag_empty": false,
                 "true_flag_blank": false,
-                "empty_list_empty": false,
+                "empty_list_empty": true,
                 "empty_list_blank": false,
-                "empty_record_empty": false,
+                "empty_record_empty": true,
                 "empty_record_blank": false,
                 "empty_not_empty": false,
                 "blank_not_blank": false,
@@ -10754,7 +10138,7 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
     #[test]
     fn e2e_assignment_and_print() {
         let result =
-            compile_and_run_ok("greeting equals \"hello world\"\nPrint greeting", json!({}));
+            compile_and_run_ok("Set greeting to \"hello world\"\nShow greeting", json!({}));
         assert_eq!(
             result
                 .get("context")
@@ -10767,7 +10151,7 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
     #[test]
     fn e2e_oxford_comma_list_literal() {
         let result = compile_and_run_ok(
-            "line_items equals list of 1200, 450, and 89\nn equals count of line_items\ntotal equals 0\nFor each item in line_items:\n  total equals total plus item",
+            "Set line_items to list of 1200, 450, and 89\nSet n to count of line_items\nSet total to 0\nFor each item in line_items:\n  Set total to total plus item",
             json!({}),
         );
         let context = result.get("context").expect("context");
@@ -10778,7 +10162,7 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
 
     #[test]
     fn e2e_arithmetic() {
-        let result = compile_and_run_ok("x equals 10\ny equals 3\nz equals x plus y", json!({}));
+        let result = compile_and_run_ok("Set x to 10\nSet y to 3\nSet z to x plus y", json!({}));
         // VM stores integers as JSON integers, not floats
         let z = result.get("context").and_then(|c| c.get("z"));
         assert_eq!(z, Some(&json!(13)));
@@ -10788,7 +10172,7 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
     fn e2e_if_otherwise() {
         // "x is greater than 3" now works after DEVL-36 fix
         let result = compile_and_run_ok(
-            "x equals 5\nIf x is greater than 3:\n  label equals \"big\"\nOtherwise:\n  label equals \"small\"",
+            "Set x to 5\nIf x is greater than 3:\n  Set label to \"big\"\nOtherwise:\n  Set label to \"small\"",
             json!({}),
         );
         assert_eq!(
@@ -10804,23 +10188,23 @@ Respond with record with empty_note_empty as empty_note_empty and blank_note_emp
     #[test]
     fn e2e_case_runs_the_first_matching_when() {
         let source = r#"
-ready equals true
-effect equals "write_file"
-label equals "none"
-seen equals "none"
+Set ready to true
+Set effect to "write_file"
+Set label to "none"
+Set seen to "none"
 If ready:
   case effect:
     when "read_file":
-      label equals "read"
+      Set label to "read"
     when "write_file":
-      label equals "write"
-      seen equals "write"
+      Set label to "write"
+      Set seen to "write"
     when "write_file":
-      label equals "later"
-      seen equals "later"
+      Set label to "later"
+      Set seen to "later"
     otherwise:
-      label equals "other"
-tail equals "after"
+      Set label to "other"
+Set tail to "after"
 "#;
         let result = compile_and_run_ok(source, json!({}));
         let context = result.get("context").expect("context");
@@ -10832,12 +10216,12 @@ tail equals "after"
     #[test]
     fn e2e_case_otherwise_runs_when_nothing_matches() {
         let source = r#"
-effect equals "delete_file"
+Set effect to "delete_file"
 Case effect:
   When "read_file":
-    label equals "read"
+    Set label to "read"
   Otherwise:
-    label equals "other"
+    Set label to "other"
 "#;
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
@@ -10852,11 +10236,11 @@ Case effect:
     #[test]
     fn e2e_case_without_otherwise_leaves_the_previous_value() {
         let source = r#"
-effect equals "delete_file"
-label equals "none"
+Set effect to "delete_file"
+Set label to "none"
 Case effect:
   When "read_file":
-    label equals "read"
+    Set label to "read"
 "#;
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
@@ -10871,12 +10255,13 @@ Case effect:
     #[test]
     fn e2e_case_matches_a_field() {
         let source = r#"
-report equals record with "policy" as kind
+Create a record named report:
+  kind: "policy"
 Case kind of report:
   When "application":
-    label equals "application"
+    Set label to "application"
   When "policy":
-    label equals "policy"
+    Set label to "policy"
 "#;
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
@@ -10891,7 +10276,7 @@ Case kind of report:
     // Value: protects=Case rejects a missing subject, an Otherwise-only body, a second Otherwise, a When or Otherwise with no body, a non-arm line, and an over-indented arm line; fails_when=those programs compile or report a different diagnostic; why_new=the previous assertions only cover a missing When, a When after Otherwise, and a bare When; seam=none; no_claim=does not cover which arm runs
     #[test]
     fn case_rejects_a_missing_when_and_a_when_after_otherwise() {
-        let missing = compile_err("Case effect:\nPrint \"no\"");
+        let missing = compile_err("Case effect:\nShow \"no\"");
         assert!(missing.contains("Case requires a When"), "got: {missing}");
         let missing_end = compile_err("Case effect:");
         assert!(
@@ -10899,29 +10284,29 @@ Case kind of report:
             "got: {missing_end}"
         );
         let late = compile_err(
-            "Case effect:\n  Otherwise:\n    Print \"other\"\n  When \"read_file\":\n    Print \"read\"",
+            "Case effect:\n  Otherwise:\n    Show \"other\"\n  When \"read_file\":\n    Show \"read\"",
         );
         assert!(late.contains("When cannot follow Otherwise"), "got: {late}");
-        let empty = compile_err("Case effect:\n  When:\n    Print \"read\"");
+        let empty = compile_err("Case effect:\n  When:\n    Show \"read\"");
         assert!(empty.contains("When requires a value"), "got: {empty}");
         let missing_value = compile_err("Case :");
         assert!(
             missing_value.contains("Case requires a value"),
             "got: {missing_value}"
         );
-        let only_otherwise = compile_err("Case effect:\n  Otherwise:\n    Print \"other\"");
+        let only_otherwise = compile_err("Case effect:\n  Otherwise:\n    Show \"other\"");
         assert!(
             only_otherwise.contains("Case requires a When"),
             "got: {only_otherwise}"
         );
         let two_otherwise = compile_err(
-            "Case effect:\n  When \"read\":\n    Print \"read\"\n  Otherwise:\n    Print \"one\"\n  Otherwise:\n    Print \"two\"",
+            "Case effect:\n  When \"read\":\n    Show \"read\"\n  Otherwise:\n    Show \"one\"\n  Otherwise:\n    Show \"two\"",
         );
         assert!(
             two_otherwise.contains("Case allows one Otherwise"),
             "got: {two_otherwise}"
         );
-        let when_body = compile_err("Case effect:\n  When \"read\":\nPrint \"after\"");
+        let when_body = compile_err("Case effect:\n  When \"read\":\nShow \"after\"");
         assert!(
             when_body.contains("When requires an indented body"),
             "got: {when_body}"
@@ -10932,19 +10317,19 @@ Case kind of report:
             "got: {when_body_end}"
         );
         let otherwise_body = compile_err(
-            "Case effect:\n  When \"read\":\n    Print \"read\"\n  Otherwise:\nPrint \"after\"",
+            "Case effect:\n  When \"read\":\n    Show \"read\"\n  Otherwise:\nShow \"after\"",
         );
         assert!(
             otherwise_body.contains("Otherwise requires an indented body"),
             "got: {otherwise_body}"
         );
-        let foreign = compile_err("Case effect:\n  Print \"no\"");
+        let foreign = compile_err("Case effect:\n  Show \"no\"");
         assert!(
             foreign.contains("Case requires When or Otherwise"),
             "got: {foreign}"
         );
         let indented =
-            compile_err("Case effect:\n  When \"read\":\n    Print \"read\"\n   Print \"stray\"");
+            compile_err("Case effect:\n  When \"read\":\n    Show \"read\"\n   Show \"stray\"");
         assert!(
             indented.contains("Unexpected indentation"),
             "got: {indented}"
@@ -10954,7 +10339,7 @@ Case kind of report:
     #[test]
     fn e2e_for_each_loop() {
         let result = compile_and_run_ok(
-            "items equals list of \"a\", \"b\", \"c\"\ncount equals 0\nFor each item in items:\n  count equals count plus 1",
+            "Set items to list of \"a\", \"b\", \"c\"\nSet count to 0\nFor each item in items:\n  Set count to count plus 1",
             json!({}),
         );
         let count = result.get("context").and_then(|c| c.get("count"));
@@ -10965,7 +10350,7 @@ Case kind of report:
     fn e2e_while_loop() {
         // "n is less than 5" now works after DEVL-36 fix
         let result = compile_and_run_ok(
-            "n equals 0\nWhile n is less than 5:\n  n equals n plus 1",
+            "Set n to 0\nWhile n is less than 5:\n  Set n to n plus 1",
             json!({}),
         );
         let n = result.get("context").and_then(|c| c.get("n"));
@@ -10974,8 +10359,10 @@ Case kind of report:
 
     #[test]
     fn e2e_expect_pass() {
-        let result =
-            compile_and_run_ok("x equals 42\nExpect x equals 42 as \"x-is-42\"", json!({}));
+        let result = compile_and_run_ok(
+            "Set x to 42\nRecord whether x equals 42 as \"x-is-42\"",
+            json!({}),
+        );
         let assertions = result
             .get("results")
             .and_then(|r| r.get("assertions"))
@@ -10990,8 +10377,10 @@ Case kind of report:
 
     #[test]
     fn e2e_expect_fail() {
-        let result =
-            compile_and_run_ok("x equals 10\nExpect x equals 99 as \"x-is-99\"", json!({}));
+        let result = compile_and_run_ok(
+            "Set x to 10\nRecord whether x equals 99 as \"x-is-99\"",
+            json!({}),
+        );
         let assertions = result
             .get("results")
             .and_then(|r| r.get("assertions"))
@@ -11012,7 +10401,7 @@ Case kind of report:
 
     #[test]
     fn e2e_require_passes() {
-        let result = compile_and_run_ok("x equals 1\nRequire x equals 1", json!({}));
+        let result = compile_and_run_ok("Set x to 1\nRequire x equals 1", json!({}));
         assert_eq!(
             result.get("context").and_then(|c| c.get("x")),
             Some(&json!(1))
@@ -11022,7 +10411,7 @@ Case kind of report:
     #[test]
     fn e2e_require_fails() {
         let err = compile_and_run_err(
-            "x equals 1\nRequire x equals 99 or fail with \"bad x\"",
+            "Set x to 1\nRequire x equals 99 or fail with \"bad x\"",
             json!({}),
         );
         // The custom message may or may not appear; the key is that it errors
@@ -11035,7 +10424,7 @@ Case kind of report:
     #[test]
     fn e2e_input_from_json() {
         let result = compile_and_run_ok(
-            "Ask \"name?\" as user_name\nPrint user_name",
+            "Get user_name from the caller with prompt \"name?\"\nShow user_name",
             json!({"user_name": "Alice"}),
         );
         assert_eq!(
@@ -11050,7 +10439,7 @@ Case kind of report:
     #[test]
     fn e2e_multiline_input_from_json() {
         let result = compile_and_run_ok(
-            "Ask multiline \"Paste notes\" as notes\nRead multiline input as transcript",
+            "Get multiline notes from the caller with prompt \"Paste notes\"\nRead multiline input as transcript",
             json!({
                 "notes": "first line\nsecond line",
                 "transcript": "alpha\nbeta",
@@ -11075,7 +10464,7 @@ Case kind of report:
     #[test]
     fn literal_replace_ignores_delimiters_inside_quoted_text() {
         let result = compile_and_run_ok(
-            "text equals \"begin in with end\"\nclean equals replace \" in with \" in text with \" - with - \"\nRespond with clean",
+            "Set text to \"begin in with end\"\nSet clean to replace \" in with \" in text with \" - with - \"\nRespond with clean",
             json!({}),
         );
         assert_eq!(result["response"], json!("begin - with - end"));
@@ -11084,7 +10473,7 @@ Case kind of report:
     #[test]
     fn length_of_supports_bounded_utf8_text_and_lists() {
         let result = compile_and_run_ok(
-            "text equals \"é\"\nitems equals list of 1, 2\nRespond with record with length of text as bytes and length of items as items",
+            "Set text to \"é\"\nSet items to list of 1, 2\nRespond with:\n  bytes: byte length of text\n  items: count of items",
             json!({}),
         );
         assert_eq!(result["response"], json!({"bytes":2,"items":2}));
@@ -11101,7 +10490,7 @@ Case kind of report:
     #[test]
     fn quoted_record_fields_preserve_external_json_key_case() {
         let result = compile_and_run_ok(
-            "address equals record with \"US\" as \"regionCode\"\nshape equals record with \"text\" as \"regionCode\"\nRequire address matches shape shape\nRespond with record with address as address and \"regionCode\" of address as region",
+            "Create a record named address:\n  \"regionCode\": \"US\"\nCreate a record named shape:\n  \"regionCode\": \"text\"\nRequire address matches shape shape\nRespond with:\n  address: address\n  region: \"regionCode\" of address",
             json!({}),
         );
         assert_eq!(
@@ -11109,7 +10498,7 @@ Case kind of report:
             json!({"address":{"regionCode":"US"},"region":"US"})
         );
         let result = compile_and_run_ok(
-            "Ask \"API response\" as verdict\nRespond with \"addressComplete\" of verdict",
+            "Get verdict from the caller with prompt \"API response\"\nRespond with \"addressComplete\" of verdict",
             json!({"verdict":{"addressComplete":true}}),
         );
         assert_eq!(result["response"], json!(true));
@@ -11119,7 +10508,7 @@ Case kind of report:
     fn e2e_record_and_field_access() {
         // Syntax is "value as key", not "key as value"
         let result = compile_and_run_ok(
-            "person equals record with \"Ada\" as name and 36 as age\nresult equals name of person",
+            "Create a record named person:\n  name: \"Ada\"\n  age: 36\nSet result to name of person",
             json!({}),
         );
         assert_eq!(
@@ -11134,7 +10523,7 @@ Case kind of report:
     #[test]
     fn e2e_nested_field_set_updates_root_record() {
         let result = compile_and_run_ok(
-            "Set amount of invoice of review_packet to 1300\nresult equals amount of invoice of review_packet",
+            "Set amount of invoice of review_packet to 1300\nSet result to amount of invoice of review_packet",
             json!({"review_packet": {"invoice": {"amount": 1200, "status": "pending"}}}),
         );
         assert_eq!(
@@ -11154,7 +10543,7 @@ Case kind of report:
     #[test]
     fn e2e_concat_with_slash_literal() {
         let result = compile_and_run_ok(
-            "combined equals a plus \" / \" plus b",
+            "Set combined to format \"{} / {}\" with a, b",
             json!({"a": "x", "b": "y"}),
         );
         assert_eq!(
@@ -11166,7 +10555,7 @@ Case kind of report:
     #[test]
     fn e2e_unicode_inventory_html_concatenation() {
         let result = compile_and_run_ok(
-            r#"html equals html plus "</tbody></table><h2>Reorder summary</h2><p>Items: " plus count of rows plus " · Orders: " plus count of orders plus " · Units: " plus total units plus "</p>""#,
+            r#"Set html to format "{}{}{}{}{}{}{}{}" with html, "</tbody></table><h2>Reorder summary</h2><p>Items: ", count of rows, " · Orders: ", count of orders, " · Units: ", total units, "</p>""#,
             json!({"html": "<table><tbody>", "rows": [1, 2], "orders": [3], "total_units": 7}),
         );
         assert_eq!(
@@ -11188,15 +10577,16 @@ Case kind of report:
             "·\\\" if 界",
         ] {
             let decoded = text.replace("\\\"", "\"");
-            for assignment in ["result equals", "Set result to"] {
-                for operator in ["plus", "+"] {
+            for assignment in ["set result to", "Set result to"] {
+                for template in ["{}{}", "{0}{1}"] {
                     for (suffix, flag, expected) in [
                         ("", false, format!("{decoded}·界🙂")),
-                        (" IF flag", true, format!("{decoded}·界🙂")),
-                        (" if flag", false, "unchanged".to_string()),
+                        ("IF flag:\n  ", true, format!("{decoded}·界🙂")),
+                        ("if flag:\n  ", false, "unchanged".to_string()),
                     ] {
-                        let source =
-                            format!("{assignment} \"{text}\" {operator} \"·界🙂\"{suffix}");
+                        let source = format!(
+                            "{suffix}{assignment} format \"{template}\" with \"{text}\", \"·界🙂\""
+                        );
                         let result = compile_and_run_ok(
                             &source,
                             json!({"result": "unchanged", "flag": flag}),
@@ -11211,7 +10601,7 @@ Case kind of report:
     #[test]
     fn unicode_before_invalid_bracket_returns_compile_diagnostic() {
         let error = compile_source(
-            "result equals \"·界🙂\" plus [1]",
+            "Set result to \"·界🙂\" plus [1]",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -11230,7 +10620,7 @@ Case kind of report:
     fn e2e_is_present_condition_true_and_false_branches() {
         // present -> condition true -> value overridden
         let present = compile_and_run_ok(
-            "flag equals \"no\"\nflag equals \"yes\" if name is present",
+            "Set flag to \"no\"\nIf name is present:\n  Set flag to \"yes\"",
             json!({"name": "Acme"}),
         );
         assert_eq!(
@@ -11239,7 +10629,7 @@ Case kind of report:
         );
         // missing -> condition false -> default kept
         let absent = compile_and_run_ok(
-            "flag equals \"no\"\nflag equals \"yes\" if name is present",
+            "Set flag to \"no\"\nIf name is present:\n  Set flag to \"yes\"",
             json!({}),
         );
         assert_eq!(
@@ -11282,7 +10672,7 @@ Case kind of report:
     #[test]
     fn e2e_record_field_and_shape_requirements() {
         let result = compile_and_run_ok(
-            "invoice equals record with 1200 as amount and \"Ada\" as customer\ninvoice_shape equals record with \"number\" as amount and \"text\" as customer\nRequire invoice has fields amount, customer\nRequire invoice matches shape invoice_shape",
+            "Create a record named invoice:\n  amount: 1200\n  customer: \"Ada\"\nCreate a record named invoice_shape:\n  amount: \"number\"\n  customer: \"text\"\nRequire invoice has fields amount, customer\nRequire invoice matches shape invoice_shape",
             json!({}),
         );
         assert_eq!(
@@ -11291,7 +10681,7 @@ Case kind of report:
         );
 
         let err = compile_and_run_err(
-            "invoice equals record with \"1200\" as amount\ninvoice_shape equals record with \"number\" as amount\nRequire invoice matches shape invoice_shape otherwise fail with \"bad invoice shape\"",
+            "Create a record named invoice:\n  amount: \"1200\"\nCreate a record named invoice_shape:\n  amount: \"number\"\nRequire invoice matches shape invoice_shape otherwise fail with \"bad invoice shape\"",
             json!({}),
         );
         assert!(err.contains("bad invoice shape"), "got: {err}");
@@ -11300,7 +10690,7 @@ Case kind of report:
     #[test]
     fn e2e_list_append_and_count() {
         let result = compile_and_run_ok(
-            "items equals list of 1, 2, 3\nAppend 4 to items\nn equals count of items",
+            "Set items to list of 1, 2, 3\nAppend 4 to items\nSet n to count of items",
             json!({}),
         );
         let n = result.get("context").and_then(|c| c.get("n"));
@@ -11310,7 +10700,7 @@ Case kind of report:
     #[test]
     fn e2e_collection_query_transform_helpers() {
         let result = compile_and_run_ok(
-            "invoice_one equals record with 1200 as amount and \"pending\" as status\ninvoice_two equals record with 300 as amount and \"approved\" as status\ninvoices equals list of invoice_one and invoice_two\npending_invoice equals find invoices where status equals \"pending\"\nlarge_invoices equals filter invoices where amount >= 1000\napproved_invoices equals reject invoices where status equals \"pending\"\nany_pending equals any of invoices where status equals \"pending\"\nall_large equals all of invoices where amount >= 300\ngroups equals group invoices by status\nindexed equals index invoices by status\nfirst_invoice_list equals take 1 of invoices\nafter_first equals drop 1 of invoices\nchunks equals chunk invoices by 1\npairs equals zip list of \"name\", \"amount\" with list of \"Ada\", \"1200\"\ncombined equals union of list of \"a\", \"b\" and list of \"b\", \"c\"",
+            "Create a record named invoice_one:\n  amount: 1200\n  status: \"pending\"\nCreate a record named invoice_two:\n  amount: 300\n  status: \"approved\"\nSet invoices to list of invoice_one and invoice_two\nFind the first match for item in invoices where status of item equals \"pending\" and save as pending_invoice\nFind all matches for item in invoices where amount of item is at least 1000 and save as large_invoices\nSet approved_invoices to reject invoices where status equals \"pending\"\nSet any_pending to any of invoices where status equals \"pending\"\nSet all_large to all of invoices where amount is at least 300\nSet groups to group invoices by status\nSet indexed to index invoices by status\nSet first_invoice_list to take 1 of invoices\nSet after_first to drop 1 of invoices\nSet chunks to chunk invoices by 1\nSet pairs to zip list of \"name\", \"amount\" with list of \"Ada\", \"1200\"\nSet combined to union of list of \"a\", \"b\" and list of \"b\", \"c\"",
             json!({}),
         );
         let context = result.get("context").and_then(Value::as_object).unwrap();
@@ -11350,7 +10740,7 @@ Case kind of report:
     #[test]
     fn e2e_beginner_map_reject_reduce_patterns() {
         let result = compile_and_run_ok(
-            "statuses equals list of \" pending \", \"approved\", \" pending \"\ncleaned_statuses equals map statuses to trim item\nkept_statuses equals reject cleaned_statuses where item is \"pending\"\nstatus_count equals reduce kept_statuses starting at 0 with total and item to total plus 1",
+            "Set statuses to list of \" pending \", \"approved\", \" pending \"\nSet cleaned_statuses to map statuses to trim of item\nSet kept_statuses to reject cleaned_statuses where item equals \"pending\"\nSet status_count to reduce kept_statuses starting at 0 with total and item to total plus 1",
             json!({}),
         );
         assert_eq!(
@@ -11372,7 +10762,7 @@ Case kind of report:
     #[test]
     fn e2e_text_and_date_helpers() {
         let result = compile_and_run_ok(
-            "messy equals \"  hello   world  \"\nclean equals normalize whitespace of messy\nslug equals slugify \"Hello, World!\"\ntitled equals title case of \"hello world\"\nsentence equals sentence case of \"hELLO WORLD\"\nwords_list equals words of clean\nhas_world equals contains \"world\" in clean\ndue_date equals add 7 days to \"2026-06-30\"\nspan equals days between \"2026-06-30\" and due_date\nbusiness_span equals business days between \"2026-06-30\" and due_date",
+            "Set messy to \"  hello   world  \"\nSet clean to normalize whitespace of messy\nSet slug to slugify \"Hello, World!\"\nSet titled to title case of \"hello world\"\nSet sentence to sentence case of \"hELLO WORLD\"\nSet words_list to words of clean\nSet has_world to false\nIf clean contains \"world\":\n  Set has_world to true\nSet due_date to the date 7 days after \"2026-06-30\"\nSet span to days between \"2026-06-30\" and due_date\nSet business_span to business days between \"2026-06-30\" and due_date",
             json!({}),
         );
         let context = result.get("context").and_then(Value::as_object).unwrap();
@@ -11390,7 +10780,7 @@ Case kind of report:
     #[test]
     fn e2e_validation_vocabulary_and_recovery() {
         let result = compile_and_run_ok(
-            "status equals \"approved\"\ncode equals \"INV-123\"\nnote equals \"hello world\"\ninvoice equals record with 1200 as amount and \"approved\" as status\nstatus must equal \"approved\"\nnote must contain \"world\"\ncode must match \"INV-*\"\nmissing_field must be missing\nstatus must be one of list of \"approved\", \"pending\"\ninvoice.status must equal \"approved\"\ninvoice.amount must be at least 1000",
+            "Set status to \"approved\"\nSet code to \"INV-123\"\nSet note to \"hello world\"\nCreate a record named invoice:\n  amount: 1200\n  status: \"approved\"\nstatus must equal \"approved\"\nnote must contain \"world\"\ncode must match the wildcard \"INV-*\"\nmissing_field must be missing\nstatus must be one of list of \"approved\", \"pending\"\nstatus of invoice must equal \"approved\"\namount of invoice must be at least 1000",
             json!({}),
         );
         assert_eq!(
@@ -11403,7 +10793,7 @@ Case kind of report:
         );
 
         let recovered = compile_and_run_ok(
-            "status equals \"pending\"\nTry:\n  status must equal \"approved\"\nOtherwise:\n  status equals \"manual_review\"",
+            "Set status to \"pending\"\nTry:\n  status must equal \"approved\"\nOtherwise:\n  Set status to \"manual_review\"",
             json!({}),
         );
         assert_eq!(
@@ -11416,7 +10806,7 @@ Case kind of report:
             .is_some());
 
         let err = compile_and_run_err(
-            "status equals \"pending\"\nstatus must equal \"approved\"",
+            "Set status to \"pending\"\nstatus must equal \"approved\"",
             json!({}),
         );
         assert!(err.contains("expected status to equal"), "got: {err}");
@@ -11425,7 +10815,7 @@ Case kind of report:
     #[test]
     fn e2e_builtin_uppercase() {
         // "uppercase of x" now works after DEVL-38 fix
-        let result = compile_and_run_ok("x equals \"hello\"\ny equals uppercase of x", json!({}));
+        let result = compile_and_run_ok("Set x to \"hello\"\nSet y to uppercase of x", json!({}));
         assert_eq!(
             result
                 .get("context")
@@ -11449,9 +10839,9 @@ Case kind of report:
     #[test]
     fn e2e_load_file_errors_without_host() {
         // TestHost doesn't implement read_file, so it uses the default
-        let err = compile_and_run_err("Load \"data.csv\" as report", json!({}));
+        let err = compile_and_run_err("Read text from \"data.csv\" as report", json!({}));
         assert!(
-            err.contains("Load file failed") || err.contains("read_file not implemented"),
+            err.contains("Host read_file failed") || err.contains("read_file not implemented"),
             "got: {err}"
         );
     }
@@ -11460,7 +10850,7 @@ Case kind of report:
     fn e2e_extract_from_context() {
         // Extract pulls a field from a context variable named "document"
         let result = compile_and_run_ok(
-            "Find total amount and save as total_amount",
+            "Set total_amount to total amount of document",
             json!({"document": {"total_amount": 42}}),
         );
         let val = result.get("context").and_then(|c| c.get("total_amount"));
@@ -11469,31 +10859,32 @@ Case kind of report:
 
     #[test]
     fn e2e_extract_missing_returns_null() {
-        let result = compile_and_run_ok("Find missing field and save as result", json!({}));
+        let result = compile_and_run_ok("Set result to missing field of document", json!({}));
         let val = result.get("context").and_then(|c| c.get("result"));
         assert_eq!(val, Some(&Value::Null));
     }
 
     #[test]
     fn e2e_require_doc_passes() {
-        let result = compile_and_run_ok(
-            "Document must contain contract",
-            json!({"contract": "signed"}),
+        compile_and_run_ok(
+            r#"Require document contains "contract""#,
+            json!({"document":"signed contract"}),
         );
-        assert!(result.get("context").is_some());
     }
 
     #[test]
     fn e2e_require_doc_fails() {
-        let err = compile_and_run_err("Document must contain contract", json!({}));
-        assert!(err.contains("requirement not met"), "got: {err}");
+        compile_and_run_err(
+            r#"Require document contains "contract""#,
+            json!({"document":"absent","contract":"signed"}),
+        );
     }
 
     #[test]
-    fn e2e_route_calls_write_file() {
-        // Route delegates to write_file on the host
-        let result = compile_and_run_ok("x equals \"data\"\nRoute x to \"output\"", json!({}));
-        assert!(result.get("context").is_some());
+    fn e2e_queue_is_returned_to_caller() {
+        let result =
+            compile_and_run_ok("Respond with:\n  queue: \"finance\"\n  value: 1", json!({}));
+        assert_eq!(result["response"]["queue"], "finance");
     }
 
     #[test]
@@ -11506,7 +10897,7 @@ Case kind of report:
         std::fs::write(&csv_path, "name,amount\nAda,1200\nGrace,800\n").unwrap();
 
         let source = format!(
-            "Read JSON from \"{}\" as packet\nRead CSV from \"{}\" as rows\namount equals amount of invoice of packet\nfirst_name equals name of first of rows",
+            "Read JSON from \"{}\" as packet\nRead CSV from \"{}\" as rows\nSet amount to amount of invoice of packet\nSet first_name to name of first of rows",
             json_path.to_string_lossy(),
             csv_path.to_string_lossy(),
         );
@@ -11527,9 +10918,23 @@ Case kind of report:
     }
 
     #[test]
+    fn export_preserves_quoted_text_and_the_destination() {
+        let (_, host) = compile_and_run_with_host(
+            r#"Export "Cross-cutting rules apply to all skills" to "reports/to do.txt""#,
+            json!({}),
+        )
+        .expect("export succeeds");
+        assert_eq!(host.files_written[0]["path"], "reports/to do.txt");
+        assert_eq!(
+            host.files_written[0]["content"],
+            "Cross-cutting rules apply to all skills"
+        );
+    }
+
+    #[test]
     fn e2e_csv_export_and_append_modes_call_host() {
         let (result, host) = compile_and_run_with_host(
-            "row equals record with \"Ada\" as name and 1200 as amount\nrows equals list of row\nExport rows to \"out.csv\" as CSV\nAppend \"done\\n\" to file \"log.txt\"\nOverwrite \"fresh\" to \"out.txt\"",
+            "Create a record named row:\n  name: \"Ada\"\n  amount: 1200\nSet rows to list of row\nExport rows to \"out.csv\" as CSV\nAppend \"done\\n\" to file \"log.txt\"\nOverwrite \"fresh\" to file \"out.txt\"",
             json!({}),
         )
         .expect("run succeeds");
@@ -11553,10 +10958,10 @@ Case kind of report:
         let dir = std::env::temp_dir().join("devlish_test_import");
         std::fs::create_dir_all(&dir).unwrap();
         let helper_path = dir.join("helper.dvl");
-        std::fs::write(&helper_path, "base_value equals 100").unwrap();
+        std::fs::write(&helper_path, "Set base_value to 100").unwrap();
 
         let main_source = format!(
-            "Import \"{}\"\nresult equals base_value",
+            "Import \"{}\"\nSet result to base_value",
             helper_path.to_string_lossy()
         );
         let result = compile_and_run_ok(&main_source, json!({}));
@@ -11573,7 +10978,7 @@ Case kind of report:
 
     #[test]
     fn e2e_import_not_found_errors() {
-        let err = compile_and_run_err("Import \"nonexistent.dvl\"\nx equals 1", json!({}));
+        let err = compile_and_run_err("Import \"nonexistent.dvl\"\nSet x to 1", json!({}));
         assert!(err.contains("Import not found"), "got: {err}");
     }
 
@@ -11582,7 +10987,7 @@ Case kind of report:
         let dir = std::env::temp_dir().join("devlish_test_duplicate_import");
         std::fs::create_dir_all(&dir).unwrap();
         let helper_path = dir.join("helper.dvl");
-        std::fs::write(&helper_path, "base_value equals 100").unwrap();
+        std::fs::write(&helper_path, "Set base_value to 100").unwrap();
 
         let source = format!(
             "Import \"{}\"\nImport \"{}\"",
@@ -11609,10 +11014,10 @@ Case kind of report:
         let dir = std::env::temp_dir().join("devlish_test_import_collision");
         std::fs::create_dir_all(&dir).unwrap();
         let helper_path = dir.join("helper.dvl");
-        std::fs::write(&helper_path, "result equals 100").unwrap();
+        std::fs::write(&helper_path, "Set result to 100").unwrap();
 
         let source = format!(
-            "Import \"{}\"\nresult equals 200",
+            "Import \"{}\"\nSet result to 200",
             helper_path.to_string_lossy()
         );
         let error = compile_source_to_json(
@@ -11633,13 +11038,13 @@ Case kind of report:
     #[test]
     fn duplicated_equals_keyword_is_a_compile_error() {
         let error = compile_source_to_json(
-            "x equals equals 5",
+            "Set x to equals 5",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
             },
         )
-        .expect_err("duplicated equals fails");
+        .expect_err("Set duplicated to fails");
         assert!(
             error.to_string().contains("reserved word 'equals'"),
             "got: {error}"
@@ -11649,7 +11054,7 @@ Case kind of report:
     #[test]
     fn equals_nested_in_expression_is_a_compile_error() {
         let error = compile_source_to_json(
-            "x equals 1 plus equals",
+            "Set x to 1 plus equals",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -11665,13 +11070,13 @@ Case kind of report:
     #[test]
     fn conditional_assignment_with_duplicated_equals_is_a_compile_error() {
         let error = compile_source_to_json(
-            "y equals 1\nx equals equals 5 if y is 1",
+            "Set y to 1\nIf y equals 1:\n  Set x to equals 5",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
             },
         )
-        .expect_err("duplicated equals in a conditional assignment fails");
+        .expect_err("Set duplicated to in a conditional assignment fails");
         assert!(
             error.to_string().contains("reserved word 'equals'"),
             "got: {error}"
@@ -11681,7 +11086,7 @@ Case kind of report:
     #[test]
     fn equals_inside_list_literal_is_a_compile_error() {
         let error = compile_source_to_json(
-            "x equals list of 1, equals 5",
+            "Set x to list of 1, equals 5",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -11696,7 +11101,7 @@ Case kind of report:
 
     #[test]
     fn equals_inside_predicate_still_compiles() {
-        let source = "items equals list of 1, 2\nmatches equals filter items where item equals 1";
+        let source = "Set items to list of 1, 2\nFind all matches for item in items where item equals 1 and save as matches";
         compile_source_to_json(
             source,
             CompileOptions {
@@ -11712,10 +11117,10 @@ Case kind of report:
         // Value: protects=where-clauses use is empty and is blank as predicates; fails_when=those phrases compare against a field named empty or blank; why_new=the field fast path matched bare " is " before emptiness existed; seam=none; no_claim=does not cover is not empty inside and/or chains
         let result = compile_and_run_ok(
             r#"
-notes equals list of "billing", ""
-blank equals list of "billing", "   "
-empty_notes equals filter notes where item is empty
-blank_notes equals filter blank where item is blank
+Set notes to list of "billing", ""
+Set blank to list of "billing", "   "
+Find all matches for item in notes where item is empty and save as empty_notes
+Find all matches for item in blank where item is blank and save as blank_notes
 "#,
             json!({}),
         );
@@ -11752,12 +11157,12 @@ blank_notes equals filter blank where item is blank
         let b_path = dir.join("b.dvl");
         std::fs::write(
             &a_path,
-            format!("Import \"{}\"\nx equals 1", b_path.to_string_lossy()),
+            format!("Import \"{}\"\nSet x to 1", b_path.to_string_lossy()),
         )
         .unwrap();
         std::fs::write(
             &b_path,
-            format!("Import \"{}\"\ny equals 2", a_path.to_string_lossy()),
+            format!("Import \"{}\"\nSet y to 2", a_path.to_string_lossy()),
         )
         .unwrap();
 
@@ -11782,10 +11187,10 @@ blank_notes equals filter blank where item is blank
         let dir = std::env::temp_dir().join("devlish_test_closure_covers_imports");
         std::fs::create_dir_all(&dir).unwrap();
         let helper = dir.join("helper.dvl");
-        std::fs::write(&helper, "base_value equals 100").unwrap();
+        std::fs::write(&helper, "Set base_value to 100").unwrap();
         let main_path = dir.join("main.dvl");
         let source = format!(
-            "Import \"{}\"\nresult equals base_value",
+            "Import \"{}\"\nSet result to base_value",
             helper.to_string_lossy()
         );
 
@@ -11810,7 +11215,7 @@ blank_notes equals filter blank where item is blank
 
         // Editing the imported file must change source_hash even though the
         // top-level source string is byte-identical.
-        std::fs::write(&helper, "base_value equals 999").unwrap();
+        std::fs::write(&helper, "Set base_value to 999").unwrap();
         let hash_after = compile(&source)["source_hash"]
             .as_str()
             .unwrap()
@@ -11829,15 +11234,15 @@ blank_notes equals filter blank where item is blank
         std::fs::create_dir_all(&dir).unwrap();
         let leaf = dir.join("leaf.dvl");
         let mid = dir.join("mid.dvl");
-        std::fs::write(&leaf, "leaf_value equals 1").unwrap();
+        std::fs::write(&leaf, "Set leaf_value to 1").unwrap();
         std::fs::write(
             &mid,
-            format!("Import \"{}\"\nmid_value equals 2", leaf.to_string_lossy()),
+            format!("Import \"{}\"\nSet mid_value to 2", leaf.to_string_lossy()),
         )
         .unwrap();
         let main_path = dir.join("main.dvl");
         let source = format!(
-            "Import \"{}\"\nresult equals mid_value",
+            "Import \"{}\"\nSet result to mid_value",
             mid.to_string_lossy()
         );
 
@@ -11874,7 +11279,7 @@ blank_notes equals filter blank where item is blank
 
         let hash_before = pkg["source_hash"].as_str().unwrap().to_string();
         // Editing the transitively-imported leaf must change source_hash.
-        std::fs::write(&leaf, "leaf_value equals 42").unwrap();
+        std::fs::write(&leaf, "Set leaf_value to 42").unwrap();
         let hash_after = compile(&source)["source_hash"]
             .as_str()
             .unwrap()
@@ -11890,7 +11295,7 @@ blank_notes equals filter blank where item is blank
     #[test]
     fn single_file_program_omits_source_files_and_keeps_raw_hash() {
         let json = compile_source_to_json(
-            "result equals 1",
+            "Set result to 1",
             CompileOptions {
                 source_path: Some("solo.dvl".to_string()),
                 search_paths: vec![],
@@ -11904,7 +11309,7 @@ blank_notes equals filter blank where item is blank
         );
         assert_eq!(
             pkg["source_hash"].as_str().unwrap(),
-            sha256_hex(b"result equals 1"),
+            sha256_hex(b"Set result to 1"),
             "single-file source_hash stays the raw file hash"
         );
     }
@@ -11918,11 +11323,11 @@ blank_notes equals filter blank where item is blank
         let compile_in = |dirname: &str| {
             let dir = std::env::temp_dir().join(dirname);
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("helper.dvl"), "base_value equals 100").unwrap();
+            std::fs::write(dir.join("helper.dvl"), "Set base_value to 100").unwrap();
             let main_path = dir.join("main.dvl");
             // A relative import keeps the entry source byte-identical across
             // directories; the import resolves relative to main.dvl.
-            let source = "Import \"helper.dvl\"\nresult equals base_value";
+            let source = "Import \"helper.dvl\"\nSet result to base_value";
             let json = compile_source_to_json(
                 source,
                 CompileOptions {
@@ -11958,9 +11363,9 @@ blank_notes equals filter blank where item is blank
         std::fs::create_dir_all(&workflows).unwrap();
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(dir.join("devlish.toml"), "name = \"test\"\n").unwrap();
-        std::fs::write(lib.join("shared.dvl"), "base_value equals 100").unwrap();
+        std::fs::write(lib.join("shared.dvl"), "Set base_value to 100").unwrap();
         let main_path = workflows.join("main.dvl");
-        let source = "Import \"shared.dvl\"\nresult equals base_value";
+        let source = "Import \"shared.dvl\"\nSet result to base_value";
 
         let json = compile_source_to_json(
             source,
@@ -11982,11 +11387,11 @@ blank_notes equals filter blank where item is blank
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("shared.dvl"),
-            "review_threshold equals 1000\nfinal_label equals \"needs_review\"",
+            "Set review_threshold to 1000\nSet final_label to \"needs_review\"",
         )
         .unwrap();
         let main_path = dir.join("reviewer.dvl");
-        let source = "Operations's Invoice Reviewer:\n  review invoice:\n    Import \"shared.dvl\"\n    respond with final_label";
+        let source = "Operations's Invoice Reviewer:\n  review invoice:\n    Import \"shared.dvl\"\n    Return final_label";
 
         let json = compile_source_to_json(
             source,
@@ -12020,9 +11425,9 @@ blank_notes equals filter blank where item is blank
     fn class_methods_can_reuse_the_same_imported_fragment() {
         let dir = std::env::temp_dir().join("devlish_test_class_method_reimport");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("shared.dvl"), "final_label equals \"ready\"").unwrap();
+        std::fs::write(dir.join("shared.dvl"), "Set final_label to \"ready\"").unwrap();
         let main_path = dir.join("reviewer.dvl");
-        let source = "Operations's Invoice Reviewer:\n  review invoice:\n    Import \"shared.dvl\"\n    respond with final_label\n\n  review refund:\n    Import \"shared.dvl\"\n    respond with final_label";
+        let source = "Operations's Invoice Reviewer:\n  review invoice:\n    Import \"shared.dvl\"\n    Return final_label\n\n  review refund:\n    Import \"shared.dvl\"\n    Return final_label";
 
         let json = compile_source_to_json(
             source,
@@ -12056,9 +11461,9 @@ blank_notes equals filter blank where item is blank
         // constant. Compile AND run to prove the imported value reaches runtime.
         let dir = std::env::temp_dir().join("devlish_test_class_method_import_value");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("shared.dvl"), "magic_number equals 42").unwrap();
+        std::fs::write(dir.join("shared.dvl"), "Set magic_number to 42").unwrap();
         let main_path = dir.join("calc.dvl");
-        let source = "Operations's Calculator:\n  compute:\n    Import \"shared.dvl\"\n    Respond with record with magic_number as answer";
+        let source = "Operations's Calculator:\n  compute:\n    Import \"shared.dvl\"\n    Create a record named result:\n      answer: magic_number\n    Return result";
 
         let json = compile_source_to_json(
             source,
@@ -12094,7 +11499,7 @@ blank_notes equals filter blank where item is blank
     #[test]
     fn duplicate_class_methods_report_clear_diagnostics() {
         let error = compile_source_to_json(
-            "Operations's Invoice Reviewer:\n  review invoice:\n    respond with \"one\"\n  review invoice:\n    respond with \"two\"",
+            "Operations's Invoice Reviewer:\n  review invoice:\n    Return \"one\"\n  review invoice:\n    Return \"two\"",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12110,7 +11515,7 @@ blank_notes equals filter blank where item is blank
     #[test]
     fn e2e_checkpoint_returns_prompt_and_context() {
         let result = compile_and_run_ok(
-            "x equals 42\nCheckpoint \"Please review the value of x\"",
+            "Set x to 42\nPause for \"Please review the value of x\"",
             json!({}),
         );
         assert_eq!(
@@ -12127,9 +11532,9 @@ blank_notes equals filter blank where item is blank
 
     #[test]
     fn e2e_checkpoint_stops_execution() {
-        // Code after Checkpoint should NOT execute
+        // Code after Pause for should NOT execute
         let result = compile_and_run_ok(
-            "x equals 1\nCheckpoint \"pause here\"\nx equals 999",
+            "Set x to 1\nPause for \"pause here\"\nSet x to 999",
             json!({}),
         );
         assert_eq!(
@@ -12144,7 +11549,7 @@ blank_notes equals filter blank where item is blank
     #[test]
     fn e2e_checkpoint_with_context_key() {
         let result = compile_and_run_ok(
-            "status equals \"pending\"\nCheckpoint \"needs approval\" saving context as approval_state",
+            "Set status to \"pending\"\nPause for \"needs approval\" saving context as approval_state",
             json!({}),
         );
         assert_eq!(
@@ -12182,7 +11587,7 @@ blank_notes equals filter blank where item is blank
         assert!(opcodes(&package).contains(&"FILE_EXISTS".to_string()));
 
         // Stat
-        let package = compile_ok(r#"Get file info for "/tmp/test.txt" as info"#);
+        let package = compile_ok(r#"Read file information for "/tmp/test.txt" as info"#);
         assert!(opcodes(&package).contains(&"FILE_STAT".to_string()));
 
         // List
@@ -12241,7 +11646,7 @@ Boundaries:
 Callers:
   Any MCP client
 
-greeting equals "hello""#;
+Set greeting to "hello""#;
 
         let package = compile_ok(source);
 
@@ -12280,7 +11685,7 @@ greeting equals "hello""#;
 
     #[test]
     fn manifest_absent_when_no_declarations() {
-        let package = compile_ok(r#"greeting equals "hello""#);
+        let package = compile_ok(r#"Set greeting to "hello""#);
         assert!(
             package.get("manifest").is_none(),
             "manifest should be absent when no declarations"
@@ -12289,7 +11694,7 @@ greeting equals "hello""#;
 
     #[test]
     fn rule_metadata_compiles_into_manifest() {
-        let source = "Rule:\n  id: credit_verification.dti_check\n  version: 2.1.0\n  author: \"Andrew Dubinsky\"\n  effective from 2026-01-01\n  effective until 2026-12-31\n\napplicant_dti equals 0.35";
+        let source = "Rule:\n  id: credit_verification.dti_check\n  version: 2.1.0\n  author: \"Andrew Dubinsky\"\n  effective from 2026-01-01\n  effective until 2026-12-31\n\nSet applicant_dti to 0.35";
         let package = compile_ok(source);
         let rule = package
             .get("manifest")
@@ -12316,7 +11721,7 @@ greeting equals "hello""#;
 
     #[test]
     fn rule_metadata_requires_only_id_and_version() {
-        let source = "Rule:\n  id: pricing.tier\n  version: 1.0.0\n\nx equals 1";
+        let source = "Rule:\n  id: pricing.tier\n  version: 1.0.0\n\nSet x to 1";
         let package = compile_ok(source);
         let rule = package.get("manifest").and_then(|m| m.get("rule")).unwrap();
         assert_eq!(rule.get("id").and_then(Value::as_str), Some("pricing.tier"));
@@ -12331,7 +11736,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_coexists_with_permissions() {
         let source =
-            "Permissions:\n  Read files\n\nRule:\n  id: a.b\n  version: 1.2.3\n\nx equals 1";
+            "Permissions:\n  Read files\n\nRule:\n  id: a.b\n  version: 1.2.3\n\nSet x to 1";
         let package = compile_ok(source);
         let manifest = package.get("manifest").unwrap();
         assert_eq!(
@@ -12353,7 +11758,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_invalid_version_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 2.1\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 2.1\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12371,7 +11776,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_invalid_id_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: 9bad.id\n  version: 1.0.0\n\nx equals 1",
+            "Rule:\n  id: 9bad.id\n  version: 1.0.0\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12387,7 +11792,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_missing_version_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12403,7 +11808,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_bad_effective_date_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-13-01\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-13-01\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12419,7 +11824,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_effective_until_before_from_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-06-01\n  effective until 2026-01-01\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-06-01\n  effective until 2026-01-01\n\nSet x to 1",
             CompileOptions { source_path: None, search_paths: vec![] },
         )
         .expect_err("until before from fails");
@@ -12429,7 +11834,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_unknown_field_is_a_compile_error() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  autor: typo\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  autor: typo\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12446,7 +11851,7 @@ greeting equals "hello""#;
     fn rule_impossible_calendar_date_is_a_compile_error() {
         // Feb 31 is within 1..=31 but is not a real day.
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-02-31\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2026-02-31\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12459,7 +11864,7 @@ greeting equals "hello""#;
         );
         // A real leap day is accepted.
         compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2028-02-29\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2028-02-29\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12468,7 +11873,7 @@ greeting equals "hello""#;
         .expect("2028-02-29 is a valid leap day");
         // The same day in a non-leap year is rejected.
         compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2027-02-29\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 1.0.0\n  effective from 2027-02-29\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12480,7 +11885,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_version_rejects_leading_zeros() {
         let error = compile_source_to_json(
-            "Rule:\n  id: foo.bar\n  version: 01.02.03\n\nx equals 1",
+            "Rule:\n  id: foo.bar\n  version: 01.02.03\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12496,7 +11901,7 @@ greeting equals "hello""#;
     #[test]
     fn rule_missing_id_is_a_compile_error_at_header_line() {
         let error = compile_source_to_json(
-            "Rule:\n  version: 1.0.0\n\nx equals 1",
+            "Rule:\n  version: 1.0.0\n\nSet x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -12556,25 +11961,176 @@ Copy file from "/a" to "/b""#;
     }
 
     #[test]
-    fn set_absorbs_equal_to_filler_into_clean_name() {
-        // Regression for DEVL-126: `set the discount equal to X` must assign
-        // `discount`, not `the_discount_equal`.
-        let syms =
-            symbols("order_total equals 5000\nSet the discount equal to order_total times 0.1");
-        assert!(syms.contains(&"discount".to_string()), "got: {syms:?}");
+    fn retired_permissions_are_not_silently_dropped() {
+        for permission in ["Clock", "Random"] {
+            let source = format!("Permissions:\n  {permission}\n\nShow 1");
+            assert!(parse_manifest(&source).is_err());
+        }
+    }
+
+    #[test]
+    fn random_draw_supports_default_and_rejects_incomplete_bounds() {
+        compile_ok("Draw a random number as sample");
+        compile_err("Draw a random number between 1 as sample");
+    }
+
+    #[test]
+    fn skill_metadata_preserves_the_declared_effects_and_source_identity() {
+        let source = "Skill: Review a ticket\r\nPurpose:\r\n  Route a ticket.\r\nInputs:\r\n  ticket\r\nResults:\r\n  Queue\r\nPermissions:\r\n  Read files from \"public/\"\r\nProcedure:\r\n  Respond with ticket.";
+        let package = compile_ok(source);
+        assert_eq!(package["manifest"]["skill"]["name"], "Review a ticket");
+        assert_eq!(package["manifest"]["skill"]["inputs"], json!(["ticket"]));
+        assert_eq!(package["manifest"]["skill"]["results"], json!(["Queue"]));
+        assert_eq!(package["manifest"]["permissions"][0]["scope"], "public/");
+        assert_ne!(
+            package["source_hash"],
+            compile_ok(&source.replace("Route", "Classify"))["source_hash"]
+        );
+        compile_err("Skill: No procedure\nPurpose:\n  Review.");
+    }
+
+    #[test]
+    fn records_keep_external_keys_and_punctuation() {
+        let source = r#"Create a record named the order:
+  unit price: 3.25.
+  "id: Key": "a.b.".
+Respond with:
+  total: unit price of the order.
+  "publicID": "id: Key" of order."#;
+        let result = compile_and_run_ok(source, json!({}));
+        assert_eq!(result["response"], json!({"total":3.25,"publicID":"a.b."}));
+        compile_err("Respond with:\n  order number: 1\n  order_number: 2");
+        compile_err("Respond with:");
+        compile_err("Create a record named sample:\n  value: 4\n    other: 2");
+    }
+
+    #[test]
+    fn explicit_lists_preserve_duplicates_and_ignore_only_the_new_duplicate() {
+        let source="Create an empty list named names.\nAppend 1 to names.\nAppend 1 to names.\nAppend 1 to names only if it is absent.\nAppend 2 to names only if it is absent.\nRespond with names.";
+        let result = compile_and_run_ok(source, json!({}));
+        assert_eq!(result["response"], json!([1, 1, 2]));
         assert!(
-            !syms
-                .iter()
-                .any(|s| s.contains("the_discount") || s.contains("equal")),
-            "filler leaked into the name: {syms:?}"
+            compile_and_run_err("Set total to 3\nAppend 2 to total", json!({}))
+                .contains("list target")
         );
     }
 
     #[test]
-    fn set_absorbs_equals_and_to_be_fillers() {
-        let syms = symbols("x equals 3\nSet the total equals x\nSet the fee to be x");
-        assert!(syms.contains(&"total".to_string()), "got: {syms:?}");
-        assert!(syms.contains(&"fee".to_string()), "got: {syms:?}");
+    fn add_requires_numbers_and_append_respects_quoted_text() {
+        for source in [
+            "Add \"2\" to 3 and save as total",
+            "Create an empty list named rows\nAdd 1 to rows and save as total",
+        ] {
+            assert!(compile_and_run_err(source, json!({})).contains("two numbers"));
+        }
+        let source = r#"Create an empty list named notes.
+Append "send to file later" to notes.
+Append "send to file later" to notes only if it is absent.
+Respond with notes."#;
+        let result = compile_and_run_ok(source, json!({}));
+        assert_eq!(result["response"], json!(["send to file later"]));
+    }
+
+    #[test]
+    fn arithmetic_keeps_operand_order_and_floor_semantics() {
+        let source="Round decimal 4.9 down to a whole number and save as stock.\nRound -1.2 down to a whole number and save as adjustment.\nSubtract stock from 10 and save as units.\nMultiply units by 5 and save as cost.\nDivide cost by 2 and save as half.\nIncrease half by 1.\nAdd adjustment to half and save as answer.\nRespond with answer.";
+        let result = compile_and_run_ok(source, json!({}));
+        assert_eq!(result["response"].as_f64(), Some(14.0));
+    }
+
+    #[test]
+    fn named_matches_handle_case_and_empty_results() {
+        let source = r#"Find all matches for ticket in tickets where title of ticket contains "invoice", ignoring case and save as billing.
+Find the first match for ticket in billing where ticket id of ticket equals 3 and save as chosen.
+If any ticket in billing where ticket id of ticket equals 3:
+  Respond with chosen.
+Otherwise:
+  Respond with "none"."#;
+        let result = compile_and_run_ok(
+            source,
+            json!({"tickets":[{"title":"INVOICE","ticket_id":3},{"title":"other","ticket_id":2}]}),
+        );
+        assert_eq!(result["response"]["ticket_id"], 3);
+        assert_eq!(
+            compile_and_run_ok(source, json!({"tickets":[]}))["response"],
+            "none"
+        );
+    }
+
+    #[test]
+    fn decisions_require_reasons_and_retain_three_distinct_values() {
+        for (verb, decision) in [
+            ("Allow the request", "allow"),
+            ("Deny the request", "deny"),
+            ("Defer to the operator's default decision", "abstain"),
+        ] {
+            let result = compile_and_run_ok(
+                &format!("{verb} because \"Policy version 1.2.\"."),
+                json!({}),
+            );
+            assert_eq!(
+                result["response"],
+                json!({"decision":decision,"reason":"Policy version 1.2."})
+            );
+            compile_err(&format!("{verb} because \"\""));
+        }
+    }
+
+    #[test]
+    fn retired_procedures_cannot_silently_become_definitions() {
+        for old in [
+            "Set rows to list of",
+            "Add row to rows",
+            "Add row to rows only if it is absent",
+            "Append row to rows and save as total",
+            "Append row to file",
+            "Append row to file path only if it is absent",
+            "Set x to 1 if y equals true",
+            "Respond with record with true as allow",
+            "Set x to record with 1 as n",
+            "Record assertion x is present as \"id\"",
+            "Get input with \"What is it?\" as x",
+            "Send prompt to model with x as answer",
+            "Send batch to JEV with x as answer",
+            "Read XLSX cell \"Sheet!B3\" as n",
+        ] {
+            compile_err(old);
+        }
+    }
+
+    #[test]
+    fn obsolete_statements_are_rejected() {
+        for source in [
+            "Load result from data.txt",
+            "Email team",
+            "Print 1",
+            "Find amount as result",
+            "Ask \"Name?\" as n",
+            "Ask multiline \"Text\" as t",
+            "Ask the model with p as x",
+            "Ask JEV with batch as x",
+            "Expect x is present as \"test\"",
+            "Break",
+            "Continue",
+            "Pop from items and save as x",
+            "Checkpoint \"wait\"",
+            "Get a random number as n",
+            "x equals 3",
+            "x equals 3 if y is true",
+            "Set x equals 1",
+            "Set x equal to 1",
+            "Set x to be 1",
+            "x should be present",
+            "x must exist",
+            "Document should include x",
+            "Verify x is at least 2",
+            "Check for x",
+            "Nickname x as y",
+            "Read stdin as text",
+            "Read the current timestamp as t",
+        ] {
+            assert!(parse_flat_statement(1, source).is_err(), "{source}");
+        }
     }
 
     #[test]
@@ -12587,8 +12143,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn set_value_containing_equals_still_binds_target_via_to() {
         // The earliest delimiter wins: `to` precedes `equals`, so the target is
-        // `flag` and the value is the comparison `x equals 3`, not a mis-split.
-        let syms = symbols("x equals 3\nSet flag to x equals 3");
+        // `flag` and the value is the comparison `Set x to 3`, not a mis-split.
+        let syms = symbols("Set x to 3\nIf x equals 3:\n  Set flag to true");
         assert!(syms.contains(&"flag".to_string()), "got: {syms:?}");
     }
 
@@ -12607,7 +12163,7 @@ Copy file from "/a" to "/b""#;
     fn single_letter_article_name_is_not_stripped_to_empty() {
         // A bare `a` used as a variable name must survive; stripping only
         // applies to multi-word names.
-        let syms = symbols("a equals 5\nPrint a");
+        let syms = symbols("Set a to 5\nShow a");
         assert!(syms.contains(&"a".to_string()), "got: {syms:?}");
     }
 
@@ -12627,7 +12183,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn bracket_in_expression_is_a_hard_error() {
-        let error = compile_err("line_items equals list of [1200, 450, 89]");
+        let error = compile_err("Set line_items to list of [1200, 450, 89]");
         assert!(error.contains("["), "got: {error}");
         assert!(
             error.contains("list of"),
@@ -12639,14 +12195,14 @@ Copy file from "/a" to "/b""#;
     fn bracket_with_leading_article_is_a_hard_error() {
         // The DEVL-126 repro phrasing: `a list of [...]` must also fail loudly
         // rather than silently produce a null-filled list.
-        let error = compile_err("line_items equals a list of [1200,450,89]");
+        let error = compile_err("Set line_items to a list of [1200,450,89]");
         assert!(error.contains("["), "got: {error}");
     }
 
     #[test]
     fn brackets_inside_string_literals_are_allowed() {
         // Brackets are only rejected in expression position, not inside text.
-        let syms = symbols("label equals \"[draft]\"");
+        let syms = symbols("Set label to \"[draft]\"");
         assert!(syms.contains(&"label".to_string()), "got: {syms:?}");
     }
 
@@ -12665,7 +12221,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn lint_warns_on_identifier_never_bound() {
-        let warnings = lint("known equals 10\ntotal equals known plus mistyped_var\nPrint total");
+        let warnings = lint("Set known to 10\nSet total to known plus mistyped_var\nShow total");
         assert_eq!(warnings.len(), 1, "got: {warnings:?}");
         assert_eq!(warnings[0].line, 2);
         assert!(
@@ -12676,10 +12232,10 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn lint_is_quiet_for_bound_identifiers() {
-        // Assignments, loop variables, and Ask inputs are all bindings and must
+        // Assignments, loop variables, and caller inputs are all bindings and must
         // not warn.
         let warnings = lint(
-            "total equals 0\nFor each item in numbers:\n  Set total to total plus item\nAsk \"n?\" as answer\nPrint answer",
+            "Set total to 0\nFor each item in numbers:\n  Set total to total plus item\nGet answer from the caller with prompt \"n?\"\nShow answer",
         );
         // `numbers` is never bound, so exactly that one should warn; item,
         // total, and answer must not. Assert the positive case first so the
@@ -12702,7 +12258,7 @@ Copy file from "/a" to "/b""#;
     fn lint_warns_on_conditional_assignment_condition() {
         // DEVL-127 Fix 5: the condition of `X equals V if C` is expression-
         // bearing and must be walked. `misspelled_flag` is never bound.
-        let warnings = lint("result equals 1 if misspelled_flag");
+        let warnings = lint("If misspelled_flag:\n  Set result to 1");
         assert_eq!(warnings.len(), 1, "got: {warnings:?}");
         assert!(
             warnings[0].message.contains("misspelled_flag"),
@@ -12716,7 +12272,7 @@ Copy file from "/a" to "/b""#;
         // return_value during class parsing, so the return value must be linted
         // separately or a typo there never warns.
         let warnings =
-            lint("Ops's Calculator:\n  total using amount:\n    Respond with misspelled_total");
+            lint("Ops's Calculator:\n  total using amount:\n    Return misspelled_total");
         assert!(
             warnings
                 .iter()
@@ -12731,7 +12287,7 @@ Copy file from "/a" to "/b""#;
         // param of the same name. Only the current method's own params are
         // bound, plus sibling method names.
         let warnings = lint(
-            "Ops's Calc:\n  first:\n    Respond with shared_value\n  second using shared_value:\n    Respond with shared_value",
+            "Ops's Calc:\n  first:\n    Return shared_value\n  second using shared_value:\n    Return shared_value",
         );
         assert!(
             warnings.iter().any(|w| w.message.contains("shared_value")),
@@ -12747,10 +12303,10 @@ Copy file from "/a" to "/b""#;
         let dir = std::env::temp_dir().join("devlish_test_param_shadow");
         std::fs::create_dir_all(&dir).unwrap();
         let helper_path = dir.join("frag.dvl");
-        std::fs::write(&helper_path, "approved equals true").unwrap();
+        std::fs::write(&helper_path, "Set approved to true").unwrap();
 
         let source = format!(
-            "Ops's Approver:\n  decide using approved:\n    Import \"{}\"\n    Respond with approved",
+            "Ops's Approver:\n  decide using approved:\n    Import \"{}\"\n    Return approved",
             helper_path.to_string_lossy()
         );
         let error = compile_source_to_json(
@@ -12780,10 +12336,10 @@ Copy file from "/a" to "/b""#;
         let dir = std::env::temp_dir().join("devlish_test_class_pre_import");
         std::fs::create_dir_all(&dir).unwrap();
         let helper_path = dir.join("shared.dvl");
-        std::fs::write(&helper_path, "shared_rate equals 5").unwrap();
+        std::fs::write(&helper_path, "Set shared_rate to 5").unwrap();
 
         let source = format!(
-            "Ops's Pricer:\n  Import \"{}\"\n  price using base:\n    Respond with base",
+            "Ops's Pricer:\n  Import \"{}\"\n  price using base:\n    Return base",
             helper_path.to_string_lossy()
         );
         let package = compile_source_to_json(
@@ -12806,7 +12362,7 @@ Copy file from "/a" to "/b""#;
         // Regression for the preserved branch: a genuinely top-level (indent-0)
         // import in a class program is dropped and the class still compiles.
         let source =
-            "Import \"nonexistent_ignored.dvl\"\nOps's Greeter:\n  greet:\n    Respond with \"hi\"";
+            "Import \"nonexistent_ignored.dvl\"\nOps's Greeter:\n  greet:\n    Return \"hi\"";
         // The top-level import line is skipped before resolution, so a missing
         // path does not error here.
         let package = compile_source_to_json(
@@ -12827,7 +12383,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn possessive_apostrophe_does_not_bypass_bracket_guard() {
-        let error = compile_err("note equals buyer's total plus [1, 2]");
+        let error = compile_err("Set note to buyer's total plus [1, 2]");
         assert!(
             error.contains("["),
             "possessive should not open a string: {error}"
@@ -12839,9 +12395,9 @@ Copy file from "/a" to "/b""#;
         // Single quotes are ordinary text, never string delimiters. Brackets
         // that used to hide inside a single-quoted "string" now fail loudly,
         // and string literals require double quotes.
-        let error = compile_err("label equals '[draft]'");
+        let error = compile_err("Set label to '[draft]'");
         assert!(error.contains("["), "got: {error}");
-        let result = compile_and_run_ok("label equals \"[draft]\"", json!({}));
+        let result = compile_and_run_ok("Set label to \"[draft]\"", json!({}));
         assert_eq!(
             result.get("context").and_then(|c| c.get("label")),
             Some(&json!("[draft]")),
@@ -12878,7 +12434,7 @@ Copy file from "/a" to "/b""#;
     fn trailing_if_condition_works_after_possessive() {
         // Regression: split_trailing_if treated the possessive apostrophe as
         // a string opener and never found the trailing ` if `.
-        let source = "Use the math module.\nflag equals true\nr equals math's pi if flag";
+        let source = "Use the math module.\nSet flag to true\nIf flag:\n  Set r to math's pi";
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
             result.get("context").and_then(|c| c.get("r")),
@@ -12889,13 +12445,13 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn bracket_after_closed_double_quoted_string_is_rejected() {
-        let error = compile_err("x equals \"done\" plus [1]");
+        let error = compile_err("Set x to \"done\" plus [1]");
         assert!(error.contains("["), "got: {error}");
     }
 
     #[test]
     fn escaped_quote_inside_string_with_brackets_is_allowed() {
-        let syms = symbols("msg equals \"a \\\" [b]\"");
+        let syms = symbols("Set msg to \"a \\\" [b]\"");
         assert!(syms.contains(&"msg".to_string()), "got: {syms:?}");
     }
 
@@ -12903,7 +12459,7 @@ Copy file from "/a" to "/b""#;
     fn import_path_with_brackets_skips_bracket_guard() {
         // DEVL-127 Fix 15: an import path may carry brackets; the guard must not
         // reject the line before it is classified as an import.
-        let err = compile_err("Import rules[2026].dvl\nx equals 1");
+        let err = compile_err("Import rules[2026].dvl\nSet x to 1");
         assert!(
             err.contains("Import not found"),
             "bracket guard should not fire on an import line: {err}"
@@ -12948,24 +12504,6 @@ Copy file from "/a" to "/b""#;
     }
 
     #[test]
-    fn set_mixed_case_fillers_are_absorbed() {
-        let syms = symbols("SET the total EQUAL TO 1");
-        assert!(syms.contains(&"total".to_string()), "got: {syms:?}");
-    }
-
-    #[test]
-    fn set_fee_to_be_binds_value_seven_not_be_seven() {
-        // Tie-break: the `to` delimiter wins over the `to be` filler, and the
-        // value is `7`, not `be 7`.
-        let result = compile_and_run_ok("Set fee to be 7", json!({}));
-        assert_eq!(
-            result.get("context").and_then(|c| c.get("fee")),
-            Some(&json!(7)),
-            "got: {result:?}"
-        );
-    }
-
-    #[test]
     fn all_article_multi_word_name_survives() {
         // If every word is an article the name is kept rather than emptied.
         let syms = symbols("Set the a an to 1");
@@ -13004,7 +12542,7 @@ Copy file from "/a" to "/b""#;
     fn whole_module_use_does_not_pollute_flat_namespace() {
         // A local `pi` coexists with the module's; qualified access still
         // reaches the module value.
-        let source = "Use the math module.\npi equals 1\nSet local to pi\nSet stdlib to math's pi";
+        let source = "Use the math module.\nSet pi to 1\nSet local to pi\nSet stdlib to math's pi";
         let result = compile_and_run_ok(source, json!({}));
         let context = result.get("context").expect("context");
         assert_eq!(context.get("local"), Some(&json!(1)));
@@ -13055,7 +12593,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn selective_use_collision_with_local_symbol_errors() {
-        let error = compile_err("pi equals 1\nUse pi from the math module");
+        let error = compile_err("Set pi to 1\nUse pi from the math module");
         assert!(error.contains("collision"), "got: {error}");
     }
 
@@ -13107,7 +12645,7 @@ Copy file from "/a" to "/b""#;
     fn file_module_resolves_via_search_path_with_trailing_apostrophe() {
         let dir = unique_module_dir("use_module");
         let module_path = dir.join("units.dvl");
-        std::fs::write(&module_path, "meter equals 1\nkilometer equals 1000\n")
+        std::fs::write(&module_path, "Set meter to 1\nSet kilometer to 1000\n")
             .expect("write module");
 
         let json_text = compile_source_to_json(
@@ -13168,7 +12706,7 @@ Copy file from "/a" to "/b""#;
         // way (recursion through every child_statement_blocks arm).
         let error = compile_err("While flag:\n  Use the math module.");
         assert!(error.contains("top level"), "got: {error}");
-        let error = compile_err("Try:\n  Use the math module.\nOtherwise:\n  Print \"x\"");
+        let error = compile_err("Try:\n  Use the math module.\nOtherwise:\n  Show \"x\"");
         assert!(error.contains("top level"), "got: {error}");
     }
 
@@ -13198,8 +12736,8 @@ Copy file from "/a" to "/b""#;
     fn mangling_is_injective_for_double_underscore_names() {
         // ("a__b", "c") and ("a", "b__c") must resolve to different symbols.
         let dir = unique_module_dir("mangle_injective");
-        std::fs::write(dir.join("a.dvl"), "b__c equals 222\n").expect("write a");
-        std::fs::write(dir.join("a__b.dvl"), "c equals 111\n").expect("write a__b");
+        std::fs::write(dir.join("a.dvl"), "Set b__c to 222\n").expect("write a");
+        std::fs::write(dir.join("a__b.dvl"), "Set c to 111\n").expect("write a__b");
 
         let json_text = compile_source_to_json(
             "Use the a module.\nUse the a__b module.\nSet x to a's b__c\nSet y to a__b's c",
@@ -13225,9 +12763,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn whole_module_use_cycle_compiles_and_selective_cycle_errors() {
         let dir = unique_module_dir("use_cycle");
-        std::fs::write(dir.join("ay.dvl"), "Use the bee module.\naval equals 1\n")
+        std::fs::write(dir.join("ay.dvl"), "Use the bee module.\nSet aval to 1\n")
             .expect("write ay");
-        std::fs::write(dir.join("bee.dvl"), "Use the ay module.\nbval equals 2\n")
+        std::fs::write(dir.join("bee.dvl"), "Use the ay module.\nSet bval to 2\n")
             .expect("write bee");
         // Whole-module cycle: back-edge dropped; the entry module's exports
         // still evaluate through the VM.
@@ -13253,7 +12791,7 @@ Copy file from "/a" to "/b""#;
         // dropped back-edge cannot resolve it: hard error, not silent null.
         std::fs::write(
             dir.join("bee.dvl"),
-            "Use the ay module.\nx equals ay's aval\nbval equals 2\n",
+            "Use the ay module.\nSet x to ay's aval\nSet bval to 2\n",
         )
         .expect("rewrite bee referencing back-edge");
         let error = compile_source_to_json(
@@ -13270,7 +12808,7 @@ Copy file from "/a" to "/b""#;
         // Selective bind through a cycle back-edge cannot be honored: error.
         std::fs::write(
             dir.join("bee.dvl"),
-            "Use aval from the ay module\nbval equals 2\n",
+            "Use aval from the ay module\nSet bval to 2\n",
         )
         .expect("rewrite bee");
         let error = compile_source_to_json(
@@ -13308,7 +12846,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn class_method_can_use_module_and_return_qualified_ref() {
-        let source = "Circle's Area Calculator:\n  compute using radius:\n    Use the math module.\n    area equals math's pi times radius times radius\n    respond with area";
+        let source = "Circle's Area Calculator:\n  compute using radius:\n    Use the math module.\n    Set area to math's pi times radius times radius\n    Return area";
         let json_text = compile_source_to_json(
             source,
             CompileOptions {
@@ -13331,7 +12869,7 @@ Copy file from "/a" to "/b""#;
         let dir = unique_module_dir("transitive_use");
         std::fs::write(
             dir.join("helper.dvl"),
-            "Use the math module.\ndouble_pi equals math's pi times 2\n",
+            "Use the math module.\nSet double_pi to math's pi times 2\n",
         )
         .expect("write helper");
 
@@ -13372,7 +12910,7 @@ Copy file from "/a" to "/b""#;
     fn import_of_stdlib_prefixed_path_is_rejected() {
         let dir = unique_module_dir("stdlib_spoof");
         let spoof = dir.join("stdlib:math.dvl");
-        std::fs::write(&spoof, "pi equals 99\n").expect("write spoof");
+        std::fs::write(&spoof, "Set pi to 99\n").expect("write spoof");
 
         let error = compile_source_to_json(
             "Import \"stdlib:math.dvl\"\nSet r to pi",
@@ -13392,7 +12930,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn lint_is_quiet_for_use_and_qualified_refs() {
         let warnings = lint_source(
-            "Use the math module.\nUse tau from the math module\nSet r to math's pi plus tau\nPrint r",
+            "Use the math module.\nUse tau from the math module\nSet r to math's pi plus tau\nShow r",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -13416,7 +12954,7 @@ Copy file from "/a" to "/b""#;
     fn selective_use_collision_with_method_param_errors() {
         // A class method's params are reserved; a selective Use binding the
         // same name must fail loudly instead of silently shadowing.
-        let source = "Circle's Area Calculator:\n  compute using pi:\n    Use pi from the math module\n    respond with pi";
+        let source = "Circle's Area Calculator:\n  compute using pi:\n    Use pi from the math module\n    Return pi";
         let error = compile_source_to_json(
             source,
             CompileOptions {
@@ -13436,7 +12974,7 @@ Copy file from "/a" to "/b""#;
         let dir = unique_module_dir("import_use_visible");
         std::fs::write(
             dir.join("helper.dvl"),
-            "Use the math module.\nhelped equals 1\n",
+            "Use the math module.\nSet helped to 1\n",
         )
         .expect("write helper");
 
@@ -13471,13 +13009,13 @@ Copy file from "/a" to "/b""#;
             source_path: None,
             search_paths: vec![],
         };
-        let ok = "Circle's Constant Provider:\n  compute using radius:\n    Use the math module.\n    respond with math's pi";
+        let ok = "Circle's Constant Provider:\n  compute using radius:\n    Use the math module.\n    Return math's pi";
         assert!(
             compile_source_to_json(ok, options()).is_ok(),
             "qualified ref in return value should compile"
         );
 
-        let bad = "Circle's Constant Provider:\n  compute using radius:\n    Use the math module.\n    respond with math's nope";
+        let bad = "Circle's Constant Provider:\n  compute using radius:\n    Use the math module.\n    Return math's nope";
         let error = compile_source_to_json(bad, options())
             .expect_err("unknown symbol in return value must error")
             .to_string();
@@ -13488,7 +13026,7 @@ Copy file from "/a" to "/b""#;
     fn qualified_ref_inside_branch_block_resolves() {
         // resolve_qualified_refs must recurse into child statement blocks.
         let source =
-            "Use the math module.\nflag equals true\nSet r to 0\nIf flag:\n  Set r to math's pi";
+            "Use the math module.\nSet flag to true\nSet r to 0\nIf flag:\n  Set r to math's pi";
         let result = compile_and_run_ok(source, json!({}));
         assert_eq!(
             result.get("context").and_then(|c| c.get("r")),
@@ -13513,7 +13051,7 @@ Copy file from "/a" to "/b""#;
         let dir = unique_module_dir("rename_blocks");
         std::fs::write(
             dir.join("counter.dvl"),
-            "count equals 0\nWhile count is less than 3:\n  Set count to count plus 1\n",
+            "Set count to 0\nWhile count is less than 3:\n  Set count to count plus 1\n",
         )
         .expect("write counter");
 
@@ -13548,7 +13086,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_map_with_expression_body() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3\ndoubled equals map xs to item times 2",
+            "Set xs to list of 1, 2, 3\nSet doubled to map xs to item times 2",
             json!({}),
         );
         assert_eq!(context_of(&result).get("doubled"), Some(&json!([2, 4, 6])));
@@ -13557,8 +13095,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_map_with_record_field_expression() {
         let result = compile_and_run_ok(
-            "rows equals list of record with 3 as amount, record with 5 as amount\n\
-             totals equals map rows to amount of item times 2",
+            "Set rows to list of record with 3 as amount, record with 5 as amount\n\
+             Set totals to map rows to amount of item times 2",
             json!({}),
         );
         assert_eq!(context_of(&result).get("totals"), Some(&json!([6, 10])));
@@ -13567,7 +13105,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_filter_with_expression_predicate() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3, 4\nkept equals filter xs where item times 2 > 4",
+            "Set xs to list of 1, 2, 3, 4\nFind all matches for item in xs where item times 2 is greater than 4 and save as kept",
             json!({}),
         );
         assert_eq!(context_of(&result).get("kept"), Some(&json!([3, 4])));
@@ -13576,7 +13114,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_reject_with_compound_predicate() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3, 4\nkept equals reject xs where item > 1 and item < 4",
+            "Set xs to list of 1, 2, 3, 4\nSet kept to reject xs where item is greater than 1 and item is less than 4",
             json!({}),
         );
         assert_eq!(context_of(&result).get("kept"), Some(&json!([1, 4])));
@@ -13585,8 +13123,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_find_with_expression_predicate() {
         let result = compile_and_run_ok(
-            "rows equals list of record with 3 as amount, record with 5 as amount\n\
-             found equals find rows where amount of item > 4",
+            "Set rows to list of record with 3 as amount, record with 5 as amount\n\
+             Find the first match for item in rows where amount of item is greater than 4 and save as found",
             json!({}),
         );
         assert_eq!(
@@ -13598,7 +13136,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_find_returns_null_when_nothing_matches() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2\nfound equals find xs where item > 10",
+            "Set xs to list of 1, 2\nFind the first match for item in xs where item is greater than 10 and save as found",
             json!({}),
         );
         assert_eq!(context_of(&result).get("found"), Some(&Value::Null));
@@ -13607,10 +13145,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_any_and_all_with_expression_predicates() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3\n\
-             has_big equals any of xs where item times 2 > 5\n\
-             all_positive equals all of xs where item > 0\n\
-             all_big equals all of xs where item > 2",
+            "Set xs to list of 1, 2, 3\n\
+             Set has_big to any of xs where item times 2 is greater than 5\n\
+             Set all_positive to all of xs where item is greater than 0\n\
+             Set all_big to all of xs where item is greater than 2",
             json!({}),
         );
         let context = context_of(&result);
@@ -13622,9 +13160,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_bare_any_and_all_use_element_truthiness() {
         let result = compile_and_run_ok(
-            "flags equals list of true, false\n\
-             some_set equals any of flags\n\
-             every_set equals all of flags",
+            "Set flags to list of true, false\n\
+             Set some_set to any of flags\n\
+             Set every_set to all of flags",
             json!({}),
         );
         let context = context_of(&result);
@@ -13635,8 +13173,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_general_reduce_sums_elements() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3\n\
-             total equals reduce xs starting at 0 with total and item to total plus item",
+            "Set xs to list of 1, 2, 3\n\
+             Set total to reduce xs starting at 0 with total and item to total plus item",
             json!({}),
         );
         assert_eq!(context_of(&result).get("total"), Some(&json!(6)));
@@ -13645,8 +13183,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_general_reduce_with_custom_binding_names() {
         let result = compile_and_run_ok(
-            "words equals list of \"a\", \"bb\"\n\
-             joined equals reduce words starting at \"x\" with acc and word to acc plus word",
+            "Set words to list of \"a\", \"bb\"\n\
+             Set joined to reduce words starting at \"x\" with acc and word to format \"{}{}\" with acc, word",
             json!({}),
         );
         assert_eq!(context_of(&result).get("joined"), Some(&json!("xabb")));
@@ -13655,8 +13193,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_reduce_count_fast_path_still_used() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3\n\
-             n equals reduce xs starting at 0 with total and item to total plus 1",
+            "Set xs to list of 1, 2, 3\n\
+             Set n to reduce xs starting at 0 with total and item to total plus 1",
             json!({}),
         );
         assert_eq!(context_of(&result).get("n"), Some(&json!(3)));
@@ -13665,8 +13203,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_sort_by_expression_key() {
         let result = compile_and_run_ok(
-            "rows equals list of record with 3 as amount, record with 5 as amount\n\
-             descending equals sort rows by 0 minus amount of item",
+            "Set rows to list of record with 3 as amount, record with 5 as amount\n\
+             Set descending to sort rows by 0 minus amount of item",
             json!({}),
         );
         assert_eq!(
@@ -13678,8 +13216,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_sort_by_plain_field_name_unchanged() {
         let result = compile_and_run_ok(
-            "rows equals list of record with 5 as amount, record with 3 as amount\n\
-             ascending equals sort rows by amount",
+            "Set rows to list of record with 5 as amount, record with 3 as amount\n\
+             Set ascending to sort rows by amount",
             json!({}),
         );
         assert_eq!(
@@ -13691,8 +13229,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_field_predicate_fast_path_unchanged() {
         let result = compile_and_run_ok(
-            "rows equals list of record with 3 as amount, record with 5 as amount\n\
-             big equals filter rows where amount >= 4",
+            "Set rows to list of record with 3 as amount, record with 5 as amount\n\
+             Find all matches for item in rows where amount of item is at least 4 and save as big",
             json!({}),
         );
         assert_eq!(
@@ -13704,12 +13242,164 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_nested_map_inside_filter_predicate_list() {
         let result = compile_and_run_ok(
-            "xs equals list of 1, 2, 3\n\
-             tripled equals map xs to item times 3\n\
-             kept equals filter tripled where item > 4",
+            "Set xs to list of 1, 2, 3\n\
+             Set tripled to map xs to item times 3\n\
+             Find all matches for item in tripled where item is greater than 4 and save as kept",
             json!({}),
         );
         assert_eq!(context_of(&result).get("kept"), Some(&json!([6, 9])));
+    }
+
+    #[test]
+    fn procedure_vocabulary_rejects_retired_forms_and_false_comparisons() {
+        for old in [
+            "Alias first as last",
+            "Write note to path",
+            "Overwrite note to path",
+            "Get the current ISO time as time",
+            "Get the url at address as answer",
+            "Get file info for path as info",
+            "Get a random number as sample",
+            "Use the operator's default decision because \"ok\"",
+            "Document must contain amount",
+            "Require amount in document",
+            "Set n to length of rows",
+            "Set n to round of total",
+            "Set n to decimal variable",
+            "Set due to add 1 day to today",
+            "Set due to add 2 days to today",
+            "Set n to invoice.amount",
+            "Return answer",
+            "Respond with 1\nShow 2",
+            "Set n to 2 + 2",
+            "Set n to x+y",
+            "Set n to x**y",
+            "Set n to x/y",
+            "Set selected to filter rows where status equals 1",
+        ] {
+            compile_err(old);
+        }
+        for bad in [
+            "x is y",
+            "x > y",
+            "x >= y",
+            "x not equals y",
+            "x is greater than or equal to y",
+            "x is less than or equal to y",
+            "x matches pattern y",
+            "x matches y",
+            "contains y in x",
+            "x does not contain y",
+        ] {
+            compile_err(&format!("If {bad}:\n  Show 1"));
+        }
+        compile_err("Demo's Program:\n  choose:\n    Respond with 1");
+        compile_err("Demo's Program:\n  choose:\n    Return 1\n    Show 2");
+        compile_err("Demo's Program:\n  choose:\n    Return 1\n    Return 2");
+    }
+
+    #[test]
+    fn early_return_exits_the_method_and_restores_the_callers_handler() {
+        let result = compile_and_run_class(
+            r#"Ops's Review:
+  main:
+    Try:
+      Set chosen to choose using 3
+      Fail with "recover"
+    Otherwise:
+      Set recovered to true
+    Return chosen plus 2
+  choose using n:
+    Try:
+      If n is greater than 0:
+        Return n
+    Otherwise:
+      Return 0
+    Return 4"#,
+        );
+        assert_eq!(result["context"]["__return__"], 5);
+        assert_eq!(result["context"]["recovered"], true);
+    }
+
+    #[test]
+    fn presence_and_membership_agree_in_conditions_validations_and_assertions() {
+        for value in [
+            json!(""),
+            json!(" "),
+            json!(false),
+            json!(0),
+            json!([]),
+            json!({}),
+        ] {
+            let result=compile_and_run_ok("Require x is present\nx must be present\nRecord whether x is present as \"available\"\nRespond with x",json!({"x":value}));
+            assert_eq!(result["response"], value);
+        }
+        compile_and_run_ok("Require x is missing\nx must be missing\nRequire x is not empty\nRequire x is not blank",json!({"x":null}));
+        compile_and_run_ok("Create an empty list named rows\nRequire rows is empty\nAppend 5 to rows\nAppend decimal 5 to rows only if it is absent\nRequire count of rows equals 1\nRequire decimal 5 is in rows\nRequire 5 is in rows",json!({}));
+        compile_and_run_err(
+            "Set names to list of \"tax\"\nnames must contain \"tax\"",
+            json!({}),
+        );
+        compile_and_run_ok(
+            "Require \"INV-20\" matches the wildcard \"INV-*\"\nRequire \"abc\" contains \"b\"",
+            json!({}),
+        );
+    }
+
+    #[test]
+    fn comparisons_do_not_coerce_missing_values_or_ordinary_records() {
+        for x in [
+            json!(null),
+            json!(false),
+            json!("unknown"),
+            json!({"kind":"number","value":0}),
+        ] {
+            compile_and_run_err("Require x is at most 0", json!({"x":x}));
+            compile_and_run_err("x must be at least 0", json!({"x":x}));
+        }
+        compile_and_run_ok(
+            "Require x is present\nRequire x is not 0",
+            json!({"x":{"kind":"blank","value":0}}),
+        );
+        compile_and_run_ok(
+            "Read cell \"B2\" from worksheet \"Sheet\" as x\nRequire x equals 7\nx must equal 7",
+            json!({"__xlsx_cells__":{"Sheet!B2":{"kind":"number","value":7,"formatted":"7"}}}),
+        );
+    }
+
+    #[test]
+    fn no_evidence_for_a_reviewed_target_is_missing() {
+        let source = r#"Set status to "not-reviewed"
+Find all matches for entry in evidence where target of entry equals 1 and save as matched
+If count of matched is greater than 0:
+  Set status to "present"
+Otherwise:
+  If 1 is in reviewed:
+    Set status to "missing"
+Respond with status"#;
+        for (reviewed, evidence, status) in [
+            (json!([]), json!([]), "not-reviewed"),
+            (json!([1]), json!([]), "missing"),
+            (json!([1]), json!([{"target":1}]), "present"),
+        ] {
+            assert_eq!(
+                compile_and_run_ok(source, json!({"reviewed":reviewed,"evidence":evidence}))
+                    ["response"],
+                status
+            );
+        }
+    }
+
+    #[test]
+    fn arithmetic_rejects_text_and_dates_name_the_unit() {
+        for source in ["Increase total by \"5\"", "Set total to total plus \"5\""] {
+            assert!(compile_and_run_err(source, json!({"total":10})).contains("two numbers"));
+        }
+        let result = compile_and_run_ok(
+            "Set due to the date 1 day after \"2024-02-28\"\nRespond with due",
+            json!({}),
+        );
+        assert_eq!(result["response"], "2024-02-29");
     }
 
     fn compile_and_run_class(source: &str) -> Value {
@@ -13732,9 +13422,9 @@ Copy file from "/a" to "/b""#;
         let result = compile_and_run_class(
             "Ops's Calc:\n\
              \x20 main:\n\
-             \x20   respond with double using 21\n\
+             \x20   Return double using 21\n\
              \x20 double using n:\n\
-             \x20   respond with n times 2",
+             \x20   Return n times 2",
         );
         assert_eq!(
             result["context"]["__return__"],
@@ -13748,10 +13438,10 @@ Copy file from "/a" to "/b""#;
         let result = compile_and_run_class(
             "Ops's Calc:\n\
              \x20 main:\n\
-             \x20   xs equals list of 1, 2, 3\n\
-             \x20   respond with map xs using double\n\
+             \x20   Set xs to list of 1, 2, 3\n\
+             \x20   Return map xs using double\n\
              \x20 double using n:\n\
-             \x20   respond with n times 2",
+             \x20   Return n times 2",
         );
         assert_eq!(
             result["context"]["__return__"],
@@ -13765,11 +13455,11 @@ Copy file from "/a" to "/b""#;
         let result = compile_and_run_class(
             "Ops's Calc:\n\
              \x20 main:\n\
-             \x20   xs equals list of 1, 2, 3, 4\n\
-             \x20   respond with filter xs using is big\n\
+             \x20   Set xs to list of 1, 2, 3, 4\n\
+             \x20   Return filter xs using is big\n\
              \x20 is big using n:\n\
-             \x20   big equals yes if n > 2\n\
-             \x20   respond with big",
+             \x20   If n is greater than 2:\n      Set big to true\n\
+             \x20   Return big",
         );
         assert_eq!(
             result["context"]["__return__"],
@@ -13783,12 +13473,12 @@ Copy file from "/a" to "/b""#;
         let result = compile_and_run_class(
             "Ops's Calc:\n\
              \x20 main:\n\
-             \x20   temp equals 1\n\
-             \x20   r equals double using 5\n\
-             \x20   respond with temp plus r\n\
+             \x20   Set temp to 1\n\
+             \x20   Set r to double using 5\n\
+             \x20   Return temp plus r\n\
              \x20 double using n:\n\
-             \x20   temp equals n times 2\n\
-             \x20   respond with temp",
+             \x20   Set temp to n times 2\n\
+             \x20   Return temp",
         );
         assert_eq!(
             result["context"]["__return__"],
@@ -13802,7 +13492,7 @@ Copy file from "/a" to "/b""#;
         let error = compile_source_to_json(
             "Ops's Calc:\n\
              \x20 spiral using n:\n\
-             \x20   respond with spiral using n",
+             \x20   Return spiral using n",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -13820,9 +13510,9 @@ Copy file from "/a" to "/b""#;
         let error = compile_source_to_json(
             "Ops's Calc:\n\
              \x20 ping using n:\n\
-             \x20   respond with pong using n\n\
+             \x20   Return pong using n\n\
              \x20 pong using n:\n\
-             \x20   respond with ping using n",
+             \x20   Return ping using n",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -13843,12 +13533,12 @@ Copy file from "/a" to "/b""#;
         let json = compile_source_to_json(
             "Ops's Calc:\n\
              \x20 first:\n\
-             \x20   respond with 1\n\
+             \x20   Return 1\n\
              \x20 second using n:\n\
-             \x20   r equals 0\n\
-             \x20   If n > 5:\n\
-             \x20     r equals 42\n\
-             \x20   respond with r",
+             \x20   Set r to 0\n\
+             \x20   If n is greater than 5:\n\
+             \x20     Set r to 42\n\
+             \x20   Return r",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -13889,9 +13579,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_test_in_condition() {
         let result = compile_and_run_ok(
-            "code equals \"AB-123\"\n\
-             ok equals yes if code matches the pattern \"^[A-Z]{2}-[0-9]+$\"\n\
-             bad equals yes if code matches the pattern \"^[0-9]+$\"",
+            "Set code to \"AB-123\"\n\
+             If code matches the pattern \"^[A-Z]{2}-[0-9]+$\":\n  Set ok to true\n\
+             If code matches the pattern \"^[0-9]+$\":\n  Set bad to true",
             json!({}),
         );
         let context = context_of(&result);
@@ -13903,9 +13593,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_first_match_returns_match_record() {
         let result = compile_and_run_ok(
-            "email equals \"reach me at ann@example today\"\n\
-             m equals first match of \"([a-z]+)@([a-z]+)\" in email\n\
-             who equals text of m",
+            "Set email to \"reach me at ann@example today\"\n\
+             Set m to first match of \"([a-z]+)@([a-z]+)\" in email\n\
+             Set who to text of m",
             json!({}),
         );
         let context = context_of(&result);
@@ -13919,10 +13609,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_named_groups() {
         let result = compile_and_run_ok(
-            "email equals \"ann@example\"\n\
-             m equals first match of \"(?P<user>[a-z]+)@(?P<host>[a-z]+)\" in email\n\
-             names equals named of m\n\
-             user equals user of names",
+            "Set email to \"ann@example\"\n\
+             Set m to first match of \"(?P<user>[a-z]+)@(?P<host>[a-z]+)\" in email\n\
+             Set names to named of m\n\
+             Set user to user of names",
             json!({}),
         );
         let context = context_of(&result);
@@ -13935,15 +13625,15 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_regex_first_match_returns_null_when_no_match() {
-        let result = compile_and_run_ok("m equals first match of \"z+\" in \"abc\"", json!({}));
+        let result = compile_and_run_ok("Set m to first match of \"z+\" in \"abc\"", json!({}));
         assert_eq!(context_of(&result).get("m"), Some(&Value::Null));
     }
 
     #[test]
     fn e2e_regex_all_matches() {
         let result = compile_and_run_ok(
-            "text equals \"order 12 then 34\"\n\
-             nums equals all matches of \"[0-9]+\" in text",
+            "Set text to \"order 12 then 34\"\n\
+             Set nums to all matches of \"[0-9]+\" in text",
             json!({}),
         );
         assert_eq!(context_of(&result).get("nums"), Some(&json!(["12", "34"])));
@@ -13952,8 +13642,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_replace_matches() {
         let result = compile_and_run_ok(
-            "text equals \"order 12 then 34\"\n\
-             clean equals replace matches of \"[0-9]+\" in text with \"#\"",
+            "Set text to \"order 12 then 34\"\n\
+             Set clean to replace matches of \"[0-9]+\" in text with \"#\"",
             json!({}),
         );
         assert_eq!(
@@ -13965,8 +13655,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_split_by_pattern() {
         let result = compile_and_run_ok(
-            "text equals \"a, b;c\"\n\
-             parts equals split text by pattern \"[,;] *\"",
+            "Set text to \"a, b;c\"\n\
+             Set parts to split text by pattern \"[,;] *\"",
             json!({}),
         );
         assert_eq!(
@@ -13978,7 +13668,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_regex_ignoring_case_flag() {
         let result = compile_and_run_ok(
-            "hits equals all matches of \"abc\" in \"ABC abc\" ignoring case",
+            "Set hits to all matches of \"abc\" in \"ABC abc\" ignoring case",
             json!({}),
         );
         assert_eq!(
@@ -13990,9 +13680,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_literal_replace_and_split_are_unchanged() {
         let result = compile_and_run_ok(
-            "text equals \"a.b\"\n\
-             swapped equals replace \".\" in text with \"-\"\n\
-             parts equals split text by \".\"",
+            "Set text to \"a.b\"\n\
+             Set swapped to replace \".\" in text with \"-\"\n\
+             Set parts to split text by \".\"",
             json!({}),
         );
         let context = context_of(&result);
@@ -14003,7 +13693,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn invalid_literal_regex_is_a_compile_error() {
         let error = compile_source_to_json(
-            "x equals all matches of \"[\" in \"abc\"",
+            "Set x to all matches of \"[\" in \"abc\"",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -14019,7 +13709,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn invalid_dynamic_regex_fails_loudly_at_runtime() {
         let error = compile_and_run_err(
-            "p equals \"[\"\nx equals all matches of p in \"abc\"",
+            "Set p to \"[\"\nSet x to all matches of p in \"abc\"",
             json!({}),
         );
         assert!(error.contains("Invalid regular expression"), "got: {error}");
@@ -14034,7 +13724,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_decimal_literal_money_math_is_exact() {
         let result = compile_and_run_ok(
-            "price equals decimal 19.99\ntotal equals price times 3",
+            "Set price to decimal 19.99\nSet total to price times 3",
             json!({}),
         );
         assert_eq!(
@@ -14046,7 +13736,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_decimal_addition_avoids_float_drift() {
         let result = compile_and_run_ok(
-            "a equals decimal 0.1\nb equals decimal 0.2\nc equals a plus b",
+            "Set a to decimal 0.1\nSet b to decimal 0.2\nSet c to a plus b",
             json!({}),
         );
         assert_eq!(context_of(&result).get("c"), Some(&decimal_json("0.3")));
@@ -14054,13 +13744,13 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_decimal_plus_integer_stays_exact() {
-        let result = compile_and_run_ok("a equals decimal 19.99\nb equals a plus 5", json!({}));
+        let result = compile_and_run_ok("Set a to decimal 19.99\nSet b to a plus 5", json!({}));
         assert_eq!(context_of(&result).get("b"), Some(&decimal_json("24.99")));
     }
 
     #[test]
     fn e2e_decimal_float_mixing_is_a_loud_error() {
-        let error = compile_and_run_err("a equals decimal 1.5\nb equals a plus 0.5", json!({}));
+        let error = compile_and_run_err("Set a to decimal 1.5\nSet b to a plus 0.5", json!({}));
         assert!(
             error.contains("Cannot mix a decimal with a number"),
             "got: {error}"
@@ -14069,17 +13759,17 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_decimal_of_float_uses_display_digits() {
-        let result = compile_and_run_ok("d equals decimal of 19.99", json!({}));
+        let result = compile_and_run_ok("Set d to decimal of 19.99", json!({}));
         assert_eq!(context_of(&result).get("d"), Some(&decimal_json("19.99")));
     }
 
     #[test]
     fn e2e_fraction_arithmetic_reduces_exactly() {
         let result = compile_and_run_ok(
-            "f equals fraction 1 over 3\n\
-             g equals f plus fraction 1 over 6\n\
-             h equals f times 3\n\
-             small equals yes if f < fraction 1 over 2",
+            "Set f to fraction 1 over 3\n\
+             Set g to f plus fraction 1 over 6\n\
+             Set h to f times 3\n\
+             If f is less than fraction 1 over 2:\n  Set small to true",
             json!({}),
         );
         let context = context_of(&result);
@@ -14097,8 +13787,8 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_round_to_decimal_places_default_half_even() {
         let result = compile_and_run_ok(
-            "r equals round decimal 2.345 to 2 decimal places\n\
-             r2 equals round decimal 2.345 to 2 decimal places rounding half up",
+            "Set r to round decimal 2.345 to 2 decimal places\n\
+             Set r2 to round decimal 2.345 to 2 decimal places rounding half up",
             json!({}),
         );
         let context = context_of(&result);
@@ -14111,8 +13801,8 @@ Copy file from "/a" to "/b""#;
         // `round A times B to 2 decimal places` must round the product, not
         // split at `times` and misparse the right side.
         let result = compile_and_run_ok(
-            "subtotal equals decimal 59.97\n\
-             tax equals round subtotal times decimal 0.0825 to 2 decimal places",
+            "Set subtotal to decimal 59.97\n\
+             Set tax to round subtotal times decimal 0.0825 to 2 decimal places",
             json!({}),
         );
         assert_eq!(context_of(&result).get("tax"), Some(&decimal_json("4.95")));
@@ -14121,9 +13811,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_sum_and_average_of_decimals_are_exact() {
         let result = compile_and_run_ok(
-            "xs equals list of decimal 0.1, decimal 0.2, decimal 0.3\n\
-             s equals sum of xs\n\
-             a equals average of xs",
+            "Set xs to list of decimal 0.1, decimal 0.2, decimal 0.3\n\
+             Set s to sum of xs\n\
+             Set a to average of xs",
             json!({}),
         );
         let context = context_of(&result);
@@ -14134,9 +13824,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_decimal_compares_with_integers_by_quantity() {
         let result = compile_and_run_ok(
-            "d equals decimal 5.0\n\
-             same equals yes if d equals 5\n\
-             bigger equals yes if d > 4",
+            "Set d to decimal 5.0\n\
+             If d equals 5:\n  Set same to true\n\
+             If d is greater than 4:\n  Set bigger to true",
             json!({}),
         );
         let context = context_of(&result);
@@ -14146,19 +13836,22 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_numeric_value_converts_decimal_to_number() {
-        let result = compile_and_run_ok("n equals numeric value of decimal 2.5", json!({}));
+        let result = compile_and_run_ok("Set n to numeric value of decimal 2.5", json!({}));
         assert_eq!(context_of(&result).get("n"), Some(&json!(2.5)));
     }
 
     #[test]
     fn e2e_decimal_concatenates_as_its_quantity() {
-        let result = compile_and_run_ok("msg equals \"total: \" plus decimal 19.99", json!({}));
+        let result = compile_and_run_ok(
+            "Set msg to format \"total: {}\" with decimal 19.99",
+            json!({}),
+        );
         assert_eq!(context_of(&result).get("msg"), Some(&json!("total: 19.99")));
     }
 
     #[test]
     fn e2e_plain_number_sort_is_numeric() {
-        let result = compile_and_run_ok("sorted equals sort list of 10, 2", json!({}));
+        let result = compile_and_run_ok("Set sorted to sort list of 10, 2", json!({}));
         assert_eq!(context_of(&result).get("sorted"), Some(&json!([2, 10])));
     }
 
@@ -14171,14 +13864,14 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_bytes_text_and_hex_are_the_same_value() {
         let result = compile_and_run_ok(
-            "from_text equals bytes of \"hi\"\n\
-             from_literal equals bytes \"hi\"\n\
-             from_hex equals bytes from hex \"6869\"\n\
-             same equals yes if from_text equals from_hex\n\
-             kind equals type of from_text\n\
-             size equals length of from_text\n\
-             rendered equals hex of from_text\n\
-             plain equals text from bytes from_text",
+            "Set plain_text to \"hi\"\nSet from_text to bytes from text \"hi\"\n\
+             Set from_literal to bytes from text plain_text\n\
+             Set from_hex to bytes from hex \"6869\"\n\
+             If from_text equals from_hex:\n  Set same to true\n\
+             Set kind to type of from_text\n\
+             Set size to byte length of from_text\n\
+             Set rendered to hex of from_text\n\
+             Set plain to text from bytes from_text",
             json!({}),
         );
         let context = context_of(&result);
@@ -14195,10 +13888,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_bytes_round_trip_unicode_and_join() {
         let result = compile_and_run_ok(
-            "accent equals bytes of \"é\"\n\
-             joined equals bytes \"h\" plus accent\n\
-             text equals text from bytes joined\n\
-             label equals \"hex \" plus joined",
+            "Set accent to bytes from text \"é\"\n\
+             Set prefix to bytes from text \"h\"\nSet joined to join bytes prefix with accent\n\
+             Set text to text from bytes joined\n\
+             Set label to format \"hex {}\" with joined",
             json!({}),
         );
         let context = context_of(&result);
@@ -14211,10 +13904,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_dynamic_bytes_from_text_and_hex() {
         let result = compile_and_run_ok(
-            "note equals \"ab\"\n\
-             coded equals bytes of note\n\
-             digits equals \"6162\"\n\
-             from_digits equals bytes from hex digits",
+            "Set note to \"ab\"\n\
+             Set coded to bytes from text note\n\
+             Set digits to \"6162\"\n\
+             Set from_digits to bytes from hex digits",
             json!({}),
         );
         let context = context_of(&result);
@@ -14225,7 +13918,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn invalid_hex_literal_is_a_compile_error() {
         let error = compile_source_to_json(
-            "raw equals bytes from hex \"zz\"",
+            "Set raw to bytes from hex \"zz\"",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -14238,7 +13931,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn invalid_dynamic_hex_and_utf8_fail_loudly() {
         let hex_error = compile_and_run_err(
-            "digits equals \"abc\"\nraw equals bytes from hex digits",
+            "Set digits to \"abc\"\nSet raw to bytes from hex digits",
             json!({}),
         );
         assert!(
@@ -14246,7 +13939,7 @@ Copy file from "/a" to "/b""#;
             "got: {hex_error}"
         );
         let utf8_error = compile_and_run_err(
-            "raw equals bytes from hex \"ff\"\nplain equals text from bytes raw",
+            "Set raw to bytes from hex \"ff\"\nSet plain to text from bytes raw",
             json!({}),
         );
         assert!(utf8_error.contains("not valid UTF-8"), "got: {utf8_error}");
@@ -14254,21 +13947,21 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn bytes_arithmetic_is_an_error() {
-        let error = compile_and_run_err("raw equals bytes \"a\"\nn equals raw plus 1", json!({}));
-        assert!(
-            error.contains("joined only with other bytes"),
-            "got: {error}"
+        let error = compile_and_run_err(
+            "Set raw to bytes from text \"a\"\nSet n to raw plus 1",
+            json!({}),
         );
+        assert!(error.contains("requires two numbers"), "got: {error}");
     }
 
     #[test]
     fn bytes_shape_is_not_a_record() {
         compile_and_run_ok(
-            "raw equals bytes \"a\"\nRequire raw matches shape \"bytes\"",
+            "Set raw to bytes from text \"a\"\nRequire raw matches shape \"bytes\"",
             json!({}),
         );
         let error = compile_and_run_err(
-            "raw equals bytes \"a\"\n\
+            "Set raw to bytes from text \"a\"\n\
              Require raw matches shape \"record\" otherwise fail with \"not a record\"",
             json!({}),
         );
@@ -14278,13 +13971,13 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_bitwise_operators_use_whole_numbers() {
         let result = compile_and_run_ok(
-            "masked equals 6 bitwise and 3\n\
-             either equals 6 bitwise or 3\n\
-             mixed equals 6 bitwise xor 3\n\
-             flipped equals bitwise not of 0\n\
-             shifted equals 1 shifted left by 3\n\
-             back equals 8 shifted right by 1\n\
-             combined equals 1 plus 2 bitwise and 7",
+            "Set masked to 6 bitwise and 3\n\
+             Set either to 6 bitwise or 3\n\
+             Set mixed to 6 bitwise xor 3\n\
+             Set flipped to bitwise not of 0\n\
+             Set shifted to 1 shifted left by 3\n\
+             Set back to 8 shifted right by 1\n\
+             Set combined to 1 plus 2 bitwise and 7",
             json!({}),
         );
         let context = context_of(&result);
@@ -14299,19 +13992,19 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn bitwise_rejects_a_negative_shift_and_a_decimal() {
-        let shift = compile_and_run_err("n equals 1 shifted left by -1", json!({}));
+        let shift = compile_and_run_err("Set n to 1 shifted left by -1", json!({}));
         assert!(shift.contains("cannot be negative"), "got: {shift}");
-        let decimal = compile_and_run_err("n equals decimal 1 bitwise and 1", json!({}));
+        let decimal = compile_and_run_err("Set n to decimal 1 bitwise and 1", json!({}));
         assert!(decimal.contains("whole number"), "got: {decimal}");
     }
 
     #[test]
     fn e2e_format_padding_grouping_and_records() {
         let result = compile_and_run_ok(
-            "label equals format \"{name} owes {amount:.2}\" with record with \"Ada\" as name and decimal 19.9 as amount\n\
-             padded equals format \"{0:*>6}\" with 42\n\
-             grouped equals format \"{0:,.2}\" with 1234567.5\n\
-             pair equals format \"{0} and {1}\" with \"left\" and \"right\"",
+            "Set label to format \"{name} owes {amount:.2}\" with record with \"Ada\" as name and decimal 19.9 as amount\n\
+             Set padded to format \"{0:*>6}\" with 42\n\
+             Set grouped to format \"{0:,.2}\" with 1234567.5\n\
+             Set pair to format \"{0} and {1}\" with \"left\" and \"right\"",
             json!({}),
         );
         let context = context_of(&result);
@@ -14324,11 +14017,11 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_bounded_counts_repeat_and_cycle() {
         let result = compile_and_run_ok(
-            "span equals count from 1 to 3\n\
-             taken equals count from 0 taking 3\n\
-             empty equals count from 3 to 1\n\
-             reps equals repeat \"x\" times 2\n\
-             cycled equals cycle list of 1, 2 taking 5",
+            "Set span to integers from 1 to 3\n\
+             Set taken to integers from 0 taking 3\n\
+             Set empty to integers from 3 to 1\n\
+             Set reps to repeat \"x\" times 2\n\
+             Set cycled to cycle list of 1, 2 taking 5",
             json!({}),
         );
         let context = context_of(&result);
@@ -14341,16 +14034,16 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn bounded_generators_reject_an_unbounded_or_huge_request() {
-        let error = compile_and_run_err("xs equals repeat \"x\" times 10001", json!({}));
+        let error = compile_and_run_err("Set xs to repeat \"x\" times 10001", json!({}));
         assert!(error.contains("limited to"), "got: {error}");
-        let cycle = compile_and_run_err("xs equals cycle items taking 2", json!({ "items": [] }));
+        let cycle = compile_and_run_err("Set xs to cycle items taking 2", json!({ "items": [] }));
         assert!(cycle.contains("empty list"), "got: {cycle}");
     }
 
     #[test]
     fn e2e_typed_error_survives_recovery() {
         let result = compile_and_run_ok(
-            "problem equals error \"parse\" saying \"bad json\"\nTry:\n  Fail with problem\nOtherwise:\n  recovered_kind equals kind of last_error\n  recovered_message equals message of last_error",
+            "Set problem to error \"parse\" saying \"bad json\"\nTry:\n  Fail with problem\nOtherwise:\n  Set recovered_kind to kind of last_error\n  Set recovered_message to message of last_error",
             json!({}),
         );
         let context = context_of(&result);
@@ -14365,7 +14058,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn plain_failure_keeps_the_message_record() {
         let result = compile_and_run_ok(
-            "Try:\n  Fail with \"outer\"\nOtherwise:\n  recovered equals last_error",
+            "Try:\n  Fail with \"outer\"\nOtherwise:\n  Set recovered to last_error",
             json!({}),
         );
         assert_eq!(
@@ -14377,10 +14070,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_schedule_is_ordered_and_not_a_record() {
         let result = compile_and_run_ok(
-            "plan equals schedule of list of \"read\", \"check\", \"write\"\n\
-             nxt equals next step after \"read\" in plan\n\
-             done equals next step after \"write\" in plan\n\
-             kind equals type of plan\n\
+            "Set plan to schedule of list of \"read\", \"check\", \"write\"\n\
+             Set nxt to next step after \"read\" in plan\n\
+             Set done to next step after \"write\" in plan\n\
+             Set kind to type of plan\n\
              Require plan matches shape \"schedule\"",
             json!({}),
         );
@@ -14389,7 +14082,7 @@ Copy file from "/a" to "/b""#;
         assert_eq!(context.get("done"), Some(&Value::Null));
         assert_eq!(context.get("kind"), Some(&json!("schedule")));
         let error = compile_and_run_err(
-            "plan equals schedule of list of \"read\"\n\
+            "Set plan to schedule of list of \"read\"\n\
              Require plan matches shape \"record\" otherwise fail with \"schedule is a record\"",
             json!({}),
         );
@@ -14399,7 +14092,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn invalid_decimal_literal_is_a_compile_error() {
         let error = compile_source_to_json(
-            "x equals decimal \"abc\"",
+            "Set x to decimal \"abc\"",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -14415,7 +14108,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn zero_denominator_fraction_literal_is_a_compile_error() {
         let error = compile_source_to_json(
-            "f equals fraction 1 over 0",
+            "Set f to fraction 1 over 0",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -14430,7 +14123,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_dynamic_zero_denominator_fails_at_runtime() {
-        let error = compile_and_run_err("d equals 0\nf equals fraction 1 over d", json!({}));
+        let error = compile_and_run_err("Set d to 0\nSet f to fraction 1 over d", json!({}));
         assert!(error.contains("denominator cannot be zero"), "got: {error}");
     }
 
@@ -14439,12 +14132,12 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_integer_modulo_idiv_pow_follow_python_semantics() {
         let result = compile_and_run_ok(
-            "n equals -7\n\
-             m equals n modulo 3\n\
-             q equals n integer divided by 3\n\
-             p equals 2 to the power of 10\n\
-             s equals 3 squared\n\
-             c equals 2 cubed",
+            "Set n to -7\n\
+             Set m to n modulo 3\n\
+             Set q to n integer divided by 3\n\
+             Set p to 2 to the power of 10\n\
+             Set s to 3 squared\n\
+             Set c to 2 cubed",
             json!({}),
         );
         let context = context_of(&result);
@@ -14458,7 +14151,7 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_symbol_operator_forms() {
         let result = compile_and_run_ok(
-            "a equals 7 % 3\nb equals 7 // 2\nc equals 2 ** 8\nd equals 3 ^ 2",
+            "Set a to 7 modulo 3\nSet b to 7 integer divided by 2\nSet c to 2 to the power of 8\nSet d to 3 to the power of 2",
             json!({}),
         );
         let context = context_of(&result);
@@ -14470,13 +14163,16 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_power_binds_tighter_than_times() {
-        let result = compile_and_run_ok("v equals 2 plus 3 times 2 to the power of 2", json!({}));
+        let result = compile_and_run_ok("Set v to 2 plus 3 times 2 to the power of 2", json!({}));
         assert_eq!(context_of(&result).get("v"), Some(&json!(14)));
     }
 
     #[test]
     fn e2e_float_modulo_and_floor_division() {
-        let result = compile_and_run_ok("f equals 7.5 modulo 2\nfd equals 7.5 // 2", json!({}));
+        let result = compile_and_run_ok(
+            "Set f to 7.5 modulo 2\nSet fd to 7.5 integer divided by 2",
+            json!({}),
+        );
         let context = context_of(&result);
         assert_eq!(context.get("f"), Some(&json!(1.5)));
         assert_eq!(context.get("fd"), Some(&json!(3)));
@@ -14485,9 +14181,9 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_decimal_modulo_idiv_pow() {
         let result = compile_and_run_ok(
-            "m equals decimal 7.5 modulo decimal 2\n\
-             q equals decimal -7 integer divided by decimal 2\n\
-             growth equals decimal 1.05 to the power of 3",
+            "Set m to decimal 7.5 modulo decimal 2\n\
+             Set q to decimal -7 integer divided by decimal 2\n\
+             Set growth to decimal 1.05 to the power of 3",
             json!({}),
         );
         let context = context_of(&result);
@@ -14500,10 +14196,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_fraction_modulo_idiv_pow() {
         let result = compile_and_run_ok(
-            "m equals fraction 7 over 2 modulo fraction 1 over 3\n\
-             q equals fraction 7 over 2 integer divided by fraction 1 over 3\n\
-             p equals fraction 2 over 3 to the power of 2\n\
-             inv equals fraction 2 over 3 to the power of -1",
+            "Set m to fraction 7 over 2 modulo fraction 1 over 3\n\
+             Set q to fraction 7 over 2 integer divided by fraction 1 over 3\n\
+             Set p to fraction 2 over 3 to the power of 2\n\
+             Set inv to fraction 2 over 3 to the power of -1",
             json!({}),
         );
         let context = context_of(&result);
@@ -14524,7 +14220,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn e2e_modulo_by_zero_fails_loudly() {
-        let error = compile_and_run_err("x equals 5 modulo 0", json!({}));
+        let error = compile_and_run_err("Set x to 5 modulo 0", json!({}));
         assert!(error.contains("Modulo by zero"), "got: {error}");
     }
 
@@ -14532,19 +14228,19 @@ Copy file from "/a" to "/b""#;
     fn e2e_fractional_decimal_exponent_fails_loudly() {
         // A float exponent hits the mixing rule; a decimal fractional
         // exponent hits the whole-number requirement. Both are loud.
-        let mixing = compile_and_run_err("x equals decimal 2 to the power of 0.5", json!({}));
+        let mixing = compile_and_run_err("Set x to decimal 2 to the power of 0.5", json!({}));
         assert!(mixing.contains("Cannot mix a decimal"), "got: {mixing}");
         let fractional =
-            compile_and_run_err("x equals decimal 2 to the power of decimal 0.5", json!({}));
+            compile_and_run_err("Set x to decimal 2 to the power of decimal 0.5", json!({}));
         assert!(fractional.contains("whole numbers"), "got: {fractional}");
     }
 
     #[test]
     fn lint_does_not_flag_comprehension_bindings() {
         let warnings = lint_source(
-            "xs equals list of 1, 2\n\
-             doubled equals map xs to item times 2\n\
-             total equals reduce xs starting at 0 with acc and n to acc plus n",
+            "Set xs to list of 1, 2\n\
+             Set doubled to map xs to item times 2\n\
+             Set total to reduce xs starting at 0 with acc and n to acc plus n",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -14559,7 +14255,7 @@ Copy file from "/a" to "/b""#;
 
     #[test]
     fn jev_batch_uses_the_existing_model_effect() {
-        let package = compile_ok("Permissions:\n  Call language models\nAsk \"Document batch?\" as batch\nAsk JEV with batch as evaluation\nRespond with evaluation");
+        let package = compile_ok("Permissions:\n  Call language models\nGet batch from the caller with prompt \"Document batch?\"\nSend batch to JEV and save as evaluation\nRespond with evaluation");
         let instruction = package["instructions"]
             .as_array()
             .unwrap()
@@ -14574,8 +14270,8 @@ Copy file from "/a" to "/b""#;
     fn e2e_ask_the_model_compiles_to_llm_complete() {
         let package = compile_ok(
             "Permissions:\n  Call language models\n\n\
-             prompt equals \"hi\"\n\
-             Ask the model with prompt as reply\n\
+             Set prompt to \"hi\"\n\
+             Send prompt to the model and save as reply\n\
              Respond with reply",
         );
         let ops: Vec<&str> = package
@@ -14594,10 +14290,10 @@ Copy file from "/a" to "/b""#;
     #[test]
     fn e2e_clock_and_random_effects_run() {
         let result = compile_and_run_ok(
-            "Permissions:\n  Clock\n  Randomness\n\n\
-             Get the current time as now\n\
+            "Permissions:\n  Current time\n  Randomness\n\n\
+             Read the current unix time as now\n\
              Draw a random number between 1 and 2 as roll\n\
-             Respond with record with now as now and roll as roll",
+             Respond with:\n  now: now\n  roll: roll",
             json!({}),
         );
         let response = result.get("response").cloned().unwrap_or(result);

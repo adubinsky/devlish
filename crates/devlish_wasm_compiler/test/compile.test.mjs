@@ -9,7 +9,7 @@ const WASM_PATH = resolve(__dirname, "../pkg/devlish_compiler.wasm");
 
 test("compiles valid .dvl source to bytecode JSON", async () => {
   const compiler = await loadDevlishCompiler({ wasmPath: WASM_PATH });
-  const source = 'invoice_amount equals 1200\nPrint invoice_amount';
+  const source = 'Set invoice_amount to 1200\nShow invoice_amount';
   const result = compiler.compile(source);
 
   assert.equal(result.success, true, "compilation should succeed");

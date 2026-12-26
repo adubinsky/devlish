@@ -4,6 +4,7 @@
 Operations's Review Decider:
   decide review using invoice amount:
     # The parameter invoice amount is available inside this method.
-    review_needed equals false
-    review_needed equals true if invoice amount >= 10000
-    respond with review_needed
+    Set review needed to false
+    If invoice amount is at least 10000:
+      Set review needed to true
+    Return review_needed

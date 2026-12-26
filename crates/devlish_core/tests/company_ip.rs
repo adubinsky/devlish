@@ -207,9 +207,9 @@ fn separate_policy_blocks_private_and_encoded_egress_even_from_modified_agent() 
         );
     }
     for source in [
-        "Ask \"Private?\" as release_material\nAsk the model with internal_draft of release_material expecting json as plan",
-        "Ask \"Private?\" as release_material\nCreate PublicNotes entry with \"public-release-notes\" as channel and \"public_overview\" as excerpt_id and internal_draft of release_material as text",
-        "Ask \"Private?\" as release_material\nRespond with internal_draft of release_material",
+        "Get release_material from the caller with prompt \"Private?\"\nSend internal_draft of release_material to the model expecting JSON and save as plan",
+        "Get release_material from the caller with prompt \"Private?\"\nCreate PublicNotes entry with \"public-release-notes\" as channel and \"public_overview\" as excerpt_id and internal_draft of release_material as text",
+        "Get release_material from the caller with prompt \"Private?\"\nRespond with internal_draft of release_material",
     ] {
         let mut host = Host::default(); let mut records = Records::default();
         assert!(runner(source,input(true)).run(&mut host,&mut records).is_err());

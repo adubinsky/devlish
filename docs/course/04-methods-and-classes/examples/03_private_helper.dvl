@@ -3,12 +3,14 @@
 Operations's Invoice Reviewer:
   review invoice using invoice amount:
     # Public methods are the entry points callers are expected to use.
-    review_needed equals false
-    review_needed equals true if invoice amount >= 10000
-    respond with review_needed
+    Set review needed to false
+    If invoice amount is at least 10000:
+      Set review needed to true
+    Return review_needed
 
   privately escalation label using review needed:
     # Private helpers keep supporting logic near the public method.
-    escalation_label equals "standard"
-    escalation_label equals "priority" if review needed == true
-    respond with escalation_label
+    Set escalation label to "standard"
+    If review needed equals true:
+      Set escalation label to "priority"
+    Return escalation_label

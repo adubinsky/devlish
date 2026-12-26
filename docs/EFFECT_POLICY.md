@@ -39,16 +39,22 @@ Rule:
   id: harness.clock_only
   version: 1.0.0
 
-Ask "Which effect is requested?" as effect
-Ask "What are the effect arguments?" as request
+Get effect from the caller with prompt "Which effect is requested?"
+Get request from the caller with prompt "What are the effect arguments?"
 
 If effect equals "clock_now":
-  Respond with record with true as allow and "Reading the clock is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Reading the clock is permitted."
 
 If effect equals "respond":
-  Respond with record with true as allow and "Returning the result is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Returning the result is permitted."
 
-Respond with record with false as allow and "This policy permits only clock reads and responses." as reason
+Respond with:
+  allow: false
+  reason: "This policy permits only clock reads and responses."
 ```
 
 Every evaluation runs in a fresh VM without external effects or credentials,
@@ -77,7 +83,7 @@ host method's arguments:
 
 Runtime diagnostic events and audit persistence are trusted host plumbing,
 not tool calls. They are not filtered by this policy. In particular, this
-primitive is not an output-redaction boundary for `Print` or debug logging.
+primitive is not an output-redaction boundary for `Show` or debug logging.
 
 ## Execution records
 

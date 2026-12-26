@@ -114,7 +114,7 @@ facts live in the AST or semantic model.
 ### 4. Control-Flow Lint
 
 Validates flow:
-- `Break` and `Continue` only appear in loops
+- `Stop loop` and `Start next iteration` only appear in loops
 - unreachable statements are flagged
 - loops have bounded or explainable execution
 - `Try` recovery blocks are reachable

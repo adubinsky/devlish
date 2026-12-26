@@ -14,60 +14,66 @@ Permissions:
 inputs:
   workspace
 
-workspace_dir equals workspace
-log_path equals workspace_dir plus "/log.md"
-archive_dir equals workspace_dir plus "/archive"
+Set workspace dir to workspace
+Set log path to format "{}{}" with workspace dir, "/log.md"
+Set archive dir to format "{}{}" with workspace dir, "/archive"
 
 Check if log_path exists as log_exists
 
-If log_exists equals false:
-  Respond with record with 0 as archived and "No log file found" as message
+If log exists equals false:
+  Respond with:
+    archived: 0
+    message: "No log file found"
 
 # Read and parse the log
-Read text from log_path as log_content
-sections equals split log_content by "### Observation "
+Read text from log path as log content
+Set sections to split log content by "### Observation "
 
 # First section is the header
-header equals first of sections
+Set header to first of sections
 
 # Process each observation section
-open_sections equals list of "init"
-archived_sections equals list of "init"
-archived_count equals 0
+Set open sections to list of "init"
+Set archived sections to list of "init"
+Set archived count to 0
 
 For each section in sections:
   If section contains "**Status:**":
     If section contains "ACTIONED":
-      Append section to archived_sections
-      archived_count equals archived_count plus 1
+      Append section to archived sections
+      Increase archived count by 1
     Otherwise:
       If section contains "DECLINED":
-        Append section to archived_sections
-        archived_count equals archived_count plus 1
+        Append section to archived sections
+        Increase archived count by 1
       Otherwise:
-        Append section to open_sections
+        Append section to open sections
 
-If archived_count equals 0:
-  Respond with record with 0 as archived and "No resolved observations to archive" as message
+If archived count equals 0:
+  Respond with:
+    archived: 0
+    message: "No resolved observations to archive"
 
 # Write archived entries to dated archive file
 Create directory archive_dir
-archive_path equals archive_dir plus "/log-2026-07-11.md"
+Set archive path to format "{}{}" with archive dir, "/log-2026-07-11.md"
 
-For each section in archived_sections:
+For each section in archived sections:
   If section equals "init":
-    Continue
-  archive_entry equals "### Observation " plus section
-  Append archive_entry to file archive_path
+    Start next iteration
+  Set archive entry to format "{}{}" with "### Observation ", section
+  Append archive entry to file archive path
 
 # Rebuild the active log with only OPEN entries
-new_log equals header
+Set new log to header
 
-For each section in open_sections:
+For each section in open sections:
   If section equals "init":
-    Continue
-  new_log equals new_log plus "### Observation " plus section
+    Start next iteration
+  Set new log to format "{}{}{}" with new log, "### Observation ", section
 
-Export new_log to log_path
+Export new log to log path
 
-Respond with record with archived_count as archived and archive_path as archive_file
+Respond with:
+  archived: archived count
+  archive file: archive path

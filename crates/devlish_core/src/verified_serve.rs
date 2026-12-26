@@ -316,7 +316,7 @@ mod tests {
         };
         for accepted in [1, 2] {
             // Decision is recorded; fail either the response outcome or final record.
-            let policy = EffectPolicy::new(compile("Rule:\n  id: test.http\n  version: 1.0.0\nRespond with record with true as allow and \"ok\" as reason")).unwrap();
+            let policy = EffectPolicy::new(compile("Rule:\n  id: test.http\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"ok\"")).unwrap();
             let runner = GovernedRun::new(
                 compile("Respond with \"staged-approved-output\""),
                 Value::Null,

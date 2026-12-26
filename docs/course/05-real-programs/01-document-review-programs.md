@@ -23,8 +23,8 @@ Combine extraction, naming, and decisions into one useful program.
 ## First Example
 
 Open the files here:
-- [01_document_review.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/01_document_review.dvl#L1)
-- [01_document_review_packet.txt](/Users/admin/code/devlish/docs/course/05-real-programs/examples/01_document_review_packet.txt#L1)
+- [01_document_review.dvl](examples/01_document_review.dvl#L1)
+- [01_document_review_packet.json](examples/01_document_review_packet.json#L1)
 
 ## Run It
 

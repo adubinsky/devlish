@@ -22,25 +22,31 @@ Show that decisions in code can send work to different destinations.
 ## First Example
 
 ```text
-Load docs/course/02-decisions-and-logic/examples/03_review_route_packet.txt as Document
+Read JSON from "docs/course/02-decisions-and-logic/examples/03_review_route_packet.json" as Document
 
-Find review status and save as review_status
+Set review_status to review status of document
 
-If review_status is "approved"
-  Route invoice to approved_queue
+If review_status equals "approved"
+  Respond with:
+    queue: "approved_queue"
+    value: document
 Otherwise
-  Route invoice to manual_review_queue
+  Respond with:
+    queue: "manual_review_queue"
+    value: document
 ```
 
 Open the files here:
-- [03_routing_decisions.dvl](/Users/admin/code/devlish/docs/course/02-decisions-and-logic/examples/03_routing_decisions.dvl#L1)
-- [03_review_route_packet.txt](/Users/admin/code/devlish/docs/course/02-decisions-and-logic/examples/03_review_route_packet.txt#L1)
+- [03_routing_decisions.dvl](examples/03_routing_decisions.dvl#L1)
+- [03_review_route_packet.json](examples/03_review_route_packet.json#L1)
 
 ## Big Idea
 
+The caller receives the queue name and the document. The caller controls delivery.
+
 A route is one kind of program output.
 
-After the program makes a decision, it can send the work somewhere specific.
+The procedure names the queue. Delivery is a separate action.
 
 ## Run It
 

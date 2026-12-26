@@ -23,9 +23,9 @@ real-world work.
 ## First Example
 
 Compare these three files:
-- [03_finance_workflow.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/03_finance_workflow.dvl#L1)
-- [03_hr_workflow.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/03_hr_workflow.dvl#L1)
-- [03_operations_workflow.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/03_operations_workflow.dvl#L1)
+- [03_finance_workflow.dvl](examples/03_finance_workflow.dvl#L1)
+- [03_hr_workflow.dvl](examples/03_hr_workflow.dvl#L1)
+- [03_operations_workflow.dvl](examples/03_operations_workflow.dvl#L1)
 
 ## Big Idea
 

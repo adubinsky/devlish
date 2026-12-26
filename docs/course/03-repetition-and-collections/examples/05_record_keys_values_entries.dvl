@@ -1,20 +1,24 @@
 # Lesson 3.5 example: inspect record fields and nested records
 
 # The invoice field is itself a record, so this example has nested data.
-invoice equals record with 1200 as amount and "pending" as status
-review_packet equals record with invoice as invoice and "Ada" as reviewer
+Create a record named invoice:
+  amount: 1200
+  status: "pending"
+Create a record named review packet:
+  invoice: invoice
+  reviewer: "Ada"
 
 # Keys, values, and entries expose a record in three different shapes.
-packet_keys equals keys of review_packet
-packet_values equals values of review_packet
-packet_entries equals entries of review_packet
+Set packet keys to keys of review packet
+Set packet values to values of review packet
+Set packet entries to entries of review packet
 
 # Read through nested records from right to left: invoice of review_packet, then amount of invoice.
-review_amount equals amount of invoice of review_packet
+Set review amount to amount of invoice of review packet
 
-Print packet_keys
-Print review_amount
+Show packet keys
+Show review amount
 
 # Entries are records with key and value fields.
-For each entry in packet_entries:
-  Print key of entry
+For each entry in packet entries:
+  Show key of entry

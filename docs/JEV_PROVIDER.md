@@ -1,8 +1,7 @@
 # Typed JEV document batches (DEVL-216)
 
 The `devlish_llm::jev` adapter evaluates readable document text against named,
-versioned questions using TypeSafe's fixed HTTPS endpoint. `Ask JEV with batch
-as evaluation` compiles to the existing `LLM_COMPLETE` operation and
+versioned questions using TypeSafe's fixed HTTPS endpoint. `Send batch to JEV and save as evaluation` compiles to the existing `LLM_COMPLETE` operation and
 `llm_complete` host effect. It uses the same manifest permission, executable
 policy, release permissions, attempt budget, dispatch deadline and audit
 recorder as other governed model calls. It never falls back to another provider.
@@ -22,8 +21,8 @@ permission controls. The essential call is:
 Permissions:
   Call language models
 
-Ask "Which document batch should be checked?" as batch
-Ask JEV with batch as evaluation
+Get batch from the caller with prompt "Which document batch should be checked?"
+Send batch to JEV and save as evaluation
 Respond with evaluation
 ```
 

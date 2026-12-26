@@ -35,30 +35,30 @@ Import another_file.dvl
 
 ## Example Files
 
-- [04_shared_review_rules.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/04_shared_review_rules.dvl#L1)
-- [04_using_more_than_one_file.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/04_using_more_than_one_file.dvl#L1)
+- [04_shared_review_rules.dvl](examples/04_shared_review_rules.dvl#L1)
+- [04_using_more_than_one_file.dvl](examples/04_using_more_than_one_file.dvl#L1)
 
 ## Main Program
 
 ```text
 Import 04_shared_review_rules.dvl
 
-invoice_amount equals 1200
+Set invoice_amount to 1200
 
-If invoice_amount >= review_threshold
-  final_label equals review_label
+If invoice_amount is at least review_threshold
+  Set final_label to review_label
 Otherwise
-  final_label equals safe_label
+  Set final_label to safe_label
 
-Print final_label
+Show final_label
 ```
 
 ## Imported File
 
 ```text
-review_threshold equals 1000
-review_label equals "needs_review"
-safe_label equals "approved"
+Set review_threshold to 1000
+Set review_label to "needs_review"
+Set safe_label to "approved"
 ```
 
 ## How To Run It

@@ -156,7 +156,7 @@ fn permission_policy_and_question_tampering_block_model_dispatch() {
     }
     for (source, effects) in [
         (
-            PROGRAM.replace("  Call language models", "  Clock"),
+            PROGRAM.replace("  Call language models", "  Current time"),
             json!(["llm_complete", "respond"]),
         ),
         (PROGRAM.to_string(), json!(["respond"])),
@@ -173,8 +173,8 @@ fn permission_policy_and_question_tampering_block_model_dispatch() {
 #[test]
 fn second_model_attempt_requires_a_new_budget_authorization() {
     let source = PROGRAM.replace(
-        "Ask JEV with batch as evaluation",
-        "Ask JEV with batch as first\nAsk JEV with batch as evaluation",
+        "Send batch to JEV and save as evaluation",
+        "Send batch to JEV and save as first\nSend batch to JEV and save as evaluation",
     );
     let mut host = Host::default();
     let mut recorder = Recorder::default();

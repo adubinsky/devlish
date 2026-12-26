@@ -3,12 +3,12 @@
 # Import resolves relative to this file before falling back to search paths.
 Import 04_shared_review_rules.dvl
 
-invoice_amount equals 1200
+Set invoice amount to 1200
 
 # The imported names are available after the Import line.
-If invoice_amount >= review_threshold
-  final_label equals review_label
+If invoice amount is at least review threshold
+  Set final label to review label
 Otherwise
-  final_label equals safe_label
+  Set final label to safe label
 
-Print final_label
+Show final label

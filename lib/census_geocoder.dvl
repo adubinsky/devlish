@@ -11,15 +11,19 @@ inputs:
   latitude
   longitude
 
-census url equals "https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=" plus longitude plus "&y=" plus latitude plus "&benchmark=Public_AR_Current&vintage=Census2020_Current&format=json"
+Set census url to format "{}{}{}{}{}" with "https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=", longitude, "&y=", latitude, "&benchmark=Public_AR_Current&vintage=Census2020_Current&format=json"
 
-Get the url at census url as api response
+HTTP GET census url as api response
 
-response body equals body of api response
-api result equals result of response body
-geo equals geographies of api result
+Set response body to body of api response
+Set api result to result of response body
+Set geo to geographies of api result
 
 If geo is missing:
   Fail with record with "no_geographies" as status and latitude as latitude and longitude as longitude
 
-Respond with record with "matched" as status and latitude as latitude and longitude as longitude and geo as geographies
+Respond with:
+  status: "matched"
+  latitude: latitude
+  longitude: longitude
+  geographies: geo

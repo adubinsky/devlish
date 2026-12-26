@@ -158,7 +158,6 @@ fn validate_statements(
             }
             StatementKind::RunTool { .. }
             | StatementKind::ServiceCall { .. }
-            | StatementKind::Route { .. }
             | StatementKind::HttpDownload { .. }
             | StatementKind::FileCopy { .. }
             | StatementKind::FileMove { .. }
@@ -240,7 +239,7 @@ fn validate_statements(
 mod tests {
     use super::*;
     fn policy() -> &'static str {
-        "Rule:\n  id: test.authoring\n  version: 1.0.0\nRespond with record with false as allow and \"Denied.\" as reason\n"
+        "Rule:\n  id: test.authoring\n  version: 1.0.0\nRespond with:\n  allow: false\n  reason: \"Denied.\"\n"
     }
     #[test]
     fn rejects_python_paths_and_broad_process_permissions_in_operator_profile() {

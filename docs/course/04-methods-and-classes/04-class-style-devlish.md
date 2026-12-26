@@ -23,7 +23,7 @@ Introduce the class-style form of Devlish as a way to group related methods.
 ## First Example
 
 Open the example file here:
-- [04_invoice_reviewer.dvl](/Users/admin/code/devlish/docs/course/04-methods-and-classes/examples/04_invoice_reviewer.dvl#L1)
+- [04_invoice_reviewer.dvl](examples/04_invoice_reviewer.dvl#L1)
 
 ## Big Idea
 

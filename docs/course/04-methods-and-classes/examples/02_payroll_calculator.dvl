@@ -3,5 +3,5 @@
 HR's Payroll Calculator:
   calculate wages using hours worked and hourly rate:
     # Method parameters can participate in normal arithmetic.
-    wages equals hours worked times hourly rate
-    respond with wages
+    Set wages to hours worked times hourly rate
+    Return wages

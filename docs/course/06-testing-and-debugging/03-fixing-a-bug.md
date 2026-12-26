@@ -24,9 +24,9 @@ one.
 ## First Example
 
 Compare these files:
-- [03_buggy_review.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/03_buggy_review.dvl#L1)
-- [03_fixed_review.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/03_fixed_review.dvl#L1)
-- [03_fixed_review.dvt](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/checks/03_fixed_review.dvt#L1)
+- [03_buggy_review.dvl](examples/03_buggy_review.dvl#L1)
+- [03_fixed_review.dvl](examples/03_fixed_review.dvl#L1)
+- [03_fixed_review.dvt](checks/03_fixed_review.dvt#L1)
 
 ## Big Idea
 

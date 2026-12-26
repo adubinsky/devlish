@@ -22,8 +22,8 @@ Teach how a program can communicate a result to another person or system.
 ## First Example
 
 Open the files here:
-- [02_notifications.dvl](/Users/admin/code/devlish/docs/course/05-real-programs/examples/02_notifications.dvl#L1)
-- [02_notification_packet.txt](/Users/admin/code/devlish/docs/course/05-real-programs/examples/02_notification_packet.txt#L1)
+- [02_notifications.dvl](examples/02_notifications.dvl#L1)
+- [02_notification_packet.json](examples/02_notification_packet.json#L1)
 
 ## Run It
 

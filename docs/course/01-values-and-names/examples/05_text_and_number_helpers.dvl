@@ -1,18 +1,18 @@
 # Lesson 1.5 example: use built-in helpers for text and numbers
 
 # Keep the original text messy so the helper output is visible.
-status_text equals " Pending Review "
+Set status text to " Pending Review "
 
 # Helper calls can be nested: trim runs before uppercase here.
-loud_status equals uppercase trim status_text
-quiet_status equals lowercase loud_status
-cleaned_status equals replace " " in quiet_status with "_"
+Set loud status to uppercase of trim of status text
+Set quiet status to lowercase of loud status
+Set cleaned status to replace " " in quiet status with "_"
 
 # Number helpers normalize a negative decimal into a rounded positive value.
-distance equals absolute value of -4.8
-rounded_distance equals round distance
+Set distance to absolute value of -4.8
+Set rounded distance to round distance
 
-# Print emits values so a beginner can see what each helper produced.
-Print loud_status
-Print cleaned_status
-Print rounded_distance
+# Show the result of each helper.
+Show loud status
+Show cleaned status
+Show rounded distance

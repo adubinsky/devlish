@@ -8,6 +8,60 @@ interface CompletionEntry {
 }
 
 const COMPLETIONS: CompletionEntry[] = [
+  {
+    label: "Create an empty list named",
+    detail: "Create an empty list named",
+    insertText: "Create an empty list named ${1:items}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Create a record named",
+    detail: "Create a record named",
+    insertText: "Create a record named ${1:name}:\n  ${2:field}: ${3:value}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Add",
+    detail: "Calculate the sum of two numbers",
+    insertText: "Add ${1:x} to ${2:y} and save as ${3:total}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Append to list",
+    detail: "Place an item at the end of a list",
+    insertText: "Append ${1:value} to ${2:items}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Append only if absent",
+    detail: "Skip the item if the list already contains it",
+    insertText: "Append ${1:value} to ${2:items} only if it is absent",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Increase",
+    detail: "Increase",
+    insertText: "Increase ${1:total} by ${2:value}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Deny the request",
+    detail: "Deny the request",
+    insertText: "Deny the request because \"${1:reason}\"",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Allow the request",
+    detail: "Allow the request",
+    insertText: "Allow the request because \"${1:reason}\"",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
+  {
+    label: "Respond with:",
+    detail: "Respond with:",
+    insertText: "Respond with:\n  ${1:field}: ${2:value}",
+    kind: vscode.CompletionItemKind.Snippet,
+  },
   // Control flow
   {
     label: "If",
@@ -40,35 +94,29 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Keyword,
   },
   {
-    label: "Break",
+    label: "Stop loop",
     detail: "Exit the current loop",
-    insertText: "Break",
+    insertText: "Stop loop",
     kind: vscode.CompletionItemKind.Keyword,
   },
   {
-    label: "Continue",
+    label: "Start next iteration",
     detail: "Skip to next loop iteration",
-    insertText: "Continue",
+    insertText: "Start next iteration",
     kind: vscode.CompletionItemKind.Keyword,
   },
 
   // I/O
   {
-    label: "Print",
+    label: "Show",
     detail: "Output a value",
-    insertText: "Print ${1:value}",
+    insertText: "Show ${1:value}",
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "Ask",
+    label: "Get",
     detail: "Prompt for input",
-    insertText: 'Ask "${1:prompt}" as ${2:name}',
-    kind: vscode.CompletionItemKind.Function,
-  },
-  {
-    label: "Load",
-    detail: "Load a file into context",
-    insertText: 'Load "${1:file.txt}" as ${2:name}',
+    insertText: 'Get ${1:name} from the caller with prompt "${2:prompt}"',
     kind: vscode.CompletionItemKind.Function,
   },
   {
@@ -84,7 +132,7 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "Append",
+    label: "Append to file",
     detail: "Append text to a file",
     insertText: 'Append ${1:value} to file "${2:path}"',
     kind: vscode.CompletionItemKind.Function,
@@ -110,6 +158,42 @@ const COMPLETIONS: CompletionEntry[] = [
 
   // Structured output
   {
+    label: "Return",
+    detail: "End this method and give its caller a value.",
+    insertText: "Return ${1:value}",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
+    label: "Overwrite",
+    detail: "Replace the contents of a file.",
+    insertText: "Overwrite ${1:text} to file \"${2:path}\"",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
+    label: "Read the current",
+    detail: "Read the clock.",
+    insertText: "Read the current ISO time as ${1:now}",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
+    label: "Draw",
+    detail: "Draw a number from a range.",
+    insertText: "Draw a random number between 1 and 6 as ${1:roll}",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
+    label: "Defer",
+    detail: "Leave the policy decision to the operator.",
+    insertText: "Defer to the operator's default decision because \"${1:reason}\"",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
+    label: "Find the first match for",
+    detail: "Save the first matching item.",
+    insertText: "Find the first match for entry in ${1:rows} where ${2:status of entry equals true} and save as ${3:result}",
+    kind: vscode.CompletionItemKind.Function,
+  },
+  {
     label: "Respond with",
     detail: "Return JSON to caller (exit 0)",
     insertText: "Respond with ${1:value}",
@@ -122,9 +206,9 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "Checkpoint",
+    label: "Pause for",
     detail: "Pause for LLM review",
-    insertText: 'Checkpoint "${1:Review before continuing}"',
+    insertText: 'Pause for "${1:Review before continuing}"',
     kind: vscode.CompletionItemKind.Function,
   },
 
@@ -137,17 +221,17 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "Expect",
+    label: "Record whether",
     detail: "Test assertion",
-    insertText: 'Expect ${1:value} equals ${2:expected} as "${3:test-id}"',
+    insertText: 'Record whether ${1:value} equals ${2:expected} as "${3:test-id}"',
     kind: vscode.CompletionItemKind.Function,
   },
 
   // HTTP
   {
-    label: "Get the url at",
+    label: "HTTP GET",
     detail: "HTTP GET request",
-    insertText: 'Get the url at "${1:url}" as ${2:response}',
+    insertText: 'HTTP GET "${1:url}" as ${2:response}',
     kind: vscode.CompletionItemKind.Function,
   },
   {
@@ -213,9 +297,9 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "Get file info for",
+    label: "Read file information for",
     detail: "Get file metadata (size, type, modified)",
-    insertText: 'Get file info for "${1:path}" as ${2:info}',
+    insertText: 'Read file information for "${1:path}" as ${2:info}',
     kind: vscode.CompletionItemKind.Function,
   },
   {
@@ -305,9 +389,9 @@ const COMPLETIONS: CompletionEntry[] = [
     kind: vscode.CompletionItemKind.Function,
   },
   {
-    label: "filter",
+    label: "Find all matches for",
     detail: "Filter a list by condition",
-    insertText: "filter ${1:list} where ${2:condition}",
+    insertText: "Find all matches for entry in ${1:rows} where ${2:status of entry equals true} and save as ${3:matches}",
     kind: vscode.CompletionItemKind.Function,
   },
   {

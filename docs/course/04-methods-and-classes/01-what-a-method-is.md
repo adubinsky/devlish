@@ -24,13 +24,14 @@ Teach that a method is a named piece of reusable work.
 ```text
 Operations's Review Decider:
   decide review using invoice amount:
-    review_needed equals false
-    review_needed equals true if invoice amount >= 10000
-    respond with review_needed
+    Set review_needed to false
+    If invoice amount is at least 10000:
+      Set review_needed to true
+    Return review_needed
 ```
 
 Open the example file here:
-- [01_review_decider.dvl](/Users/admin/code/devlish/docs/course/04-methods-and-classes/examples/01_review_decider.dvl#L1)
+- [01_review_decider.dvl](examples/01_review_decider.dvl#L1)
 
 ## Big Idea
 

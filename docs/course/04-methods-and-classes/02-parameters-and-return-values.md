@@ -10,7 +10,7 @@ Show how a method receives information and gives back a result.
 ## Learning Goals
 
 - identify a method parameter
-- explain what `respond with` returns
+- explain what `Return` returns
 - run one method with two different inputs
 
 ## Vocabulary
@@ -18,19 +18,19 @@ Show how a method receives information and gives back a result.
 - parameter
 - argument
 - return value
-- respond with
+- Return
 
 ## First Example
 
 ```text
 HR's Payroll Calculator:
   calculate wages using hours worked and hourly rate:
-    wages equals hours worked times hourly rate
-    respond with wages
+    Set wages to hours worked times hourly rate
+    Return wages
 ```
 
 Open the example file here:
-- [02_payroll_calculator.dvl](/Users/admin/code/devlish/docs/course/04-methods-and-classes/examples/02_payroll_calculator.dvl#L1)
+- [02_payroll_calculator.dvl](examples/02_payroll_calculator.dvl#L1)
 
 ## Run It
 
@@ -46,7 +46,7 @@ In this example:
 - `hours worked` is one parameter
 - `hourly rate` is another parameter
 
-`respond with wages` means the method returns the final value of `wages`.
+`Return wages` means the method returns the final value of `wages`.
 
 ## Practice
 

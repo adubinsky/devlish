@@ -125,7 +125,7 @@ fn compiled_policy_pin_is_enforced_before_execution_and_logged() {
 #[test]
 fn policy_hash_matches_governance_serialization() {
     // Arrange.
-    let source = "Rule:\n  id: identity.test\n  version: 1.0.0\nRespond with record with false as allow and \"Denied\" as reason";
+    let source = "Rule:\n  id: identity.test\n  version: 1.0.0\nRespond with:\n  allow: false\n  reason: \"Denied\"";
     let package: Value = serde_json::from_str(
         &devlish_core::compile_source_to_json(
             source,

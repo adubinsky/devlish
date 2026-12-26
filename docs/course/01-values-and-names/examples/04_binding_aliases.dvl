@@ -1,7 +1,7 @@
 # Lesson 1.4 example: give a value another readable name
 
-# Load the packet with the standard Document name.
-Load docs/course/01-values-and-names/examples/03_review_packet.txt as Document
+# Read the packet as a record.
+Read JSON from "docs/course/01-values-and-names/examples/03_review_packet.json" as Document
 
-# Alias lets later code use a domain-specific name for the same value.
-Alias Document as Packet
+# Copy the record so the next steps can refer to the packet.
+Set Packet to Document

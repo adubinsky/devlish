@@ -116,6 +116,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "report" => reports::run(args),
         "artifact" => run_artifact(args),
         "compile" => run_compile(args),
+        "describe" if args.len() == 2 => {
+            let package = load_package(Path::new(&args[1]))?;
+            println!("{}", skill_manual(&package)?);
+            Ok(())
+        }
         "--run" | "-r" if args.len() == 2 && ["--help", "-h"].contains(&args[1].as_str()) => {
             print_help();
             Ok(())
@@ -174,6 +179,7 @@ fn print_help() {
 Usage:
   devlish                      Open the interactive model prompt
   devlish --run FILE            Execute a Devlish workflow (-r)
+  devlish describe FILE         Show the skill manual without running it
   devlish --server              Start the long-lived HTTP service (-s)
 
 File mode compiles source automatically. No separate compile step is needed.
@@ -198,6 +204,55 @@ Model settings: ~/.devlish/config.toml (or DEVLISH_CONFIG).
 Prompt customization: .devlish/agent.dvl and .devlish/policy.dvl.
 Developer and audit interfaces remain available for existing integrations."
     );
+}
+
+fn skill_manual(package: &Value) -> Result<String, String> {
+    let manifest = &package["manifest"];
+    let skill = &manifest["skill"];
+    let name = skill["name"]
+        .as_str()
+        .ok_or("Expected a Skill declaration")?;
+    let mut lines = vec![name.to_owned()];
+    for (label, field) in [
+        ("PURPOSE", "purpose"),
+        ("INPUTS", "inputs"),
+        ("RESULTS", "results"),
+    ] {
+        let entries = skill[field].as_array().ok_or("Invalid skill metadata")?;
+        if entries.is_empty() {
+            continue;
+        }
+        lines.push(format!("\n{label}"));
+        for entry in entries {
+            lines.push(format!(
+                "  {}",
+                entry.as_str().ok_or("Invalid skill entry")?
+            ));
+        }
+    }
+    lines.push("\nDECLARED PERMISSIONS".into());
+    let permissions = manifest["permissions"]
+        .as_array()
+        .ok_or("Missing manifest permissions")?;
+    if permissions.is_empty() {
+        lines.push("  None declared".into());
+    }
+    for perm in permissions {
+        let kind = perm["kind"]
+            .as_str()
+            .ok_or("Invalid permission")?
+            .replace('_', " ");
+        let scope = perm["scope"]
+            .as_str()
+            .map(|s| format!(" {s}"))
+            .unwrap_or_default();
+        lines.push(format!("  {kind}{scope}"));
+    }
+    let manual = lines.join("\n");
+    if manual.chars().any(|c| c.is_control() && c != '\n') {
+        return Err("Unexpected control character in manual".into());
+    }
+    Ok(manual)
 }
 
 fn run_compile(args: Vec<String>) -> Result<(), String> {
@@ -927,7 +982,7 @@ fn run_disassemble(args: Vec<String>) -> Result<(), String> {
     let package: Value =
         serde_json::from_str(&source).map_err(|error| format!("invalid bytecode JSON: {error}"))?;
 
-    // Print header
+    // Show header
     if let Some(path) = package.get("source_path").and_then(Value::as_str) {
         println!("Source: {path}");
     }
@@ -958,7 +1013,7 @@ fn run_disassemble(args: Vec<String>) -> Result<(), String> {
         })
     };
 
-    // Print class/method info if present
+    // Show class/method info if present
     if let Some(methods) = package.get("methods").and_then(Value::as_array) {
         if let Some(class_info) = package.get("class_info").and_then(Value::as_object) {
             if let Some(name) = class_info.get("name").and_then(Value::as_str) {
@@ -1217,24 +1272,11 @@ fn run_new(args: Vec<String>) -> Result<(), String> {
 
     // main.dvl
     let main_dvl = format!(
-        "# {capitalized} - Main Devlish Program
-#
-# This is the main entry point for your Devlish validation logic.
-# Replace this template with your actual validation rules.
-
-Load document
-
-# Example validation rules:
-# Document must contain terms and conditions
-# Document must contain privacy policy
-
-# Example data extraction:
-# Find effective date and save as effective_date
-# Find company name and save as company_name
-
-# Example validation logic:
-# effective_date must be after 2020-01-01
-"
+        r#"# {capitalized}
+Get document from the caller with prompt "Which text should I review?"
+Require document contains "terms and conditions"
+Respond with "Required phrase found"
+"#
     );
     fs::write(project_path.join("main.dvl"), main_dvl)
         .map_err(|e| format!("failed to write main.dvl: {e}"))?;
@@ -1245,26 +1287,15 @@ Load document
         .map_err(|e| format!("failed to write devlish.toml: {e}"))?;
 
     // examples/sample.dvl
-    let sample_dvl = "# Sample Contract Validation
-# This example shows common validation patterns
-
-Load document
-
-# Check for required clauses
-Document must contain liability clause
-Document must contain termination clause
-Document should have indemnification clause
-
-# Extract key information
-Find contract value and save as contract_value
-Find liability cap and save as liability_cap
-Find effective date and save as effective_date
-
-# Validate extracted values
-contract_value must be at least 10000
-liability_cap must be at least 1000000
-effective_date must be after 2024-01-01
-";
+    let sample_dvl = r#"# Check the text and the amounts in a contract record.
+Get contract from the caller
+Require contract has fields text, amount, liability cap
+Require text of contract contains "liability clause"
+Require text of contract contains "termination clause"
+Require amount of contract is at least 10000
+Require liability cap of contract is at least 1000000
+Respond with amount of contract
+"#;
     fs::write(project_path.join("examples/sample.dvl"), sample_dvl)
         .map_err(|e| format!("failed to write sample.dvl: {e}"))?;
 
@@ -1308,13 +1339,13 @@ A Devlish validation project for deterministic document processing.
 Run the main validation script:
 
 ```bash
-devlish-core run main.dvl
+devlish-core run main.dvl --input '{{\"document\": \"terms and conditions\"}}'
 ```
 
 Try the example validation:
 
 ```bash
-devlish-core run examples/sample.dvl
+devlish-core run examples/sample.dvl --input '{{\"contract\": {{\"text\": \"liability clause and termination clause\", \"amount\": 10000, \"liability_cap\": 1000000}}}}'
 ```
 
 ## Project Structure
@@ -3466,7 +3497,7 @@ fn run_course(_args: Vec<String>) -> Result<(), String> {
                     return Ok(());
                 }
                 if cmd == "s" || cmd == "skip" {
-                    // Print remaining lines
+                    // Show remaining lines
                     for line in &display_lines[line_pos..] {
                         println!("{line}");
                     }
@@ -3711,7 +3742,6 @@ fn run_repl(_args: Vec<String>) -> Result<(), String> {
 
     let stdin = std::io::stdin();
     let mut accumulated = String::new();
-    let mut line_count = 0u32;
 
     loop {
         if accumulated.is_empty() {
@@ -3740,7 +3770,6 @@ fn run_repl(_args: Vec<String>) -> Result<(), String> {
 
         if trimmed == "clear" {
             accumulated.clear();
-            line_count = 0;
             println!("(cleared)");
             continue;
         }
@@ -3794,7 +3823,6 @@ fn run_repl(_args: Vec<String>) -> Result<(), String> {
                 }
             }
             accumulated.clear();
-            line_count = 0;
             println!();
             continue;
         }
@@ -3802,13 +3830,12 @@ fn run_repl(_args: Vec<String>) -> Result<(), String> {
         // Accumulate the line
         if !trimmed.is_empty() {
             accumulated.push_str(&input);
-            line_count += 1;
         }
     }
     Ok(())
 }
 
-/// Host for the REPL that suppresses VM event output but prints Print/Show output.
+/// Host for the REPL that suppresses VM event output but prints Show output.
 struct ReplHost(CredentialStore);
 
 impl HostEffects for ReplHost {
@@ -5021,7 +5048,7 @@ mod tests {
     #[test]
     fn run_case_capture_fails_when_rule_does_not_respond() {
         let json_str = compile_source_to_json(
-            "x equals 1",
+            "Set x to 1",
             CompileOptions {
                 source_path: None,
                 search_paths: vec![],
@@ -5078,7 +5105,7 @@ mod tests {
     fn toml_pending_parameter_is_flushed_at_non_tool_section() {
         let dir = std::env::temp_dir().join("devlish_test_toml_flush_section");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tool.dvl"), "x equals 1\n").unwrap();
+        std::fs::write(dir.join("tool.dvl"), "Set x to 1\n").unwrap();
 
         let content = r#"
 [[tools]]
@@ -5109,7 +5136,7 @@ author = "someone"
     fn toml_parameter_subsections_are_parsed() {
         let dir = std::env::temp_dir().join("devlish_test_toml_subsections");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tool.dvl"), "x equals 1\n").unwrap();
+        std::fs::write(dir.join("tool.dvl"), "Set x to 1\n").unwrap();
 
         let content = r#"
 [[tools]]
@@ -5149,7 +5176,7 @@ description = "A label"
     fn toml_inline_inputs_still_parse() {
         let dir = std::env::temp_dir().join("devlish_test_toml_inline");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tool.dvl"), "x equals 1\n").unwrap();
+        std::fs::write(dir.join("tool.dvl"), "Set x to 1\n").unwrap();
 
         let content = r#"
 [[tools]]
@@ -5176,8 +5203,8 @@ count = { type = "number", description = "How many" }
     fn toml_pending_parameter_is_flushed_at_tool_boundary() {
         let dir = std::env::temp_dir().join("devlish_test_toml_boundary");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.dvl"), "x equals 1\n").unwrap();
-        std::fs::write(dir.join("b.dvl"), "x equals 2\n").unwrap();
+        std::fs::write(dir.join("a.dvl"), "Set x to 1\n").unwrap();
+        std::fs::write(dir.join("b.dvl"), "Set x to 2\n").unwrap();
 
         let content = r#"
 [[tools]]
@@ -5289,27 +5316,6 @@ source = "b.dvl"
     #[test]
     fn audit_verify_accepts_empty_log() {
         assert_eq!(verify_audit_log(""), Ok(0));
-    }
-
-    /// Canned host for journaling tests: deterministic responses, no I/O.
-    struct StubHost;
-    impl HostEffects for StubHost {
-        fn emit_event(&mut self, _event: &Value) {}
-        fn write_file(&mut self, _request: &Value) -> Result<(), String> {
-            Ok(())
-        }
-        fn read_file(&mut self, _request: &Value) -> Result<Value, String> {
-            Ok(json!("file-body"))
-        }
-        fn http_request(
-            &mut self,
-            _method: &str,
-            _url: &str,
-            _body: &Value,
-            _headers: &Value,
-        ) -> Result<Value, String> {
-            Ok(json!({ "status": 200, "body": { "rate": 0.07 } }))
-        }
     }
 
     #[test]
@@ -5502,7 +5508,7 @@ source = "b.dvl"
         std::fs::write(
             &rule,
             format!(
-                "Rule:\n  id: pricing.lookup\n  version: 1.0.0\n\nRead JSON from \"{}\" as config\nthreshold equals threshold of config\nIf threshold is greater than 100:\n  Respond with record with \"high\" as band and threshold as threshold\nRespond with record with \"low\" as band and threshold as threshold\n",
+                "Rule:\n  id: pricing.lookup\n  version: 1.0.0\n\nRead JSON from \"{}\" as config\nSet threshold to threshold of config\nIf threshold is greater than 100:\n  Respond with:\n    band: \"high\"\n    threshold: threshold\nRespond with:\n  band: \"low\"\n  threshold: threshold\n",
                 data.display()
             ),
         )
@@ -5586,7 +5592,7 @@ source = "b.dvl"
         let attachments = base.join("attachments");
         std::fs::write(
             &rule,
-            "Rule:\n  id: forge.check\n  version: 1.0.0\n\nanswer equals 41 plus 1\nPrint answer\n",
+            "Rule:\n  id: forge.check\n  version: 1.0.0\n\nSet answer to 41 plus 1\nShow answer\n",
         )
         .unwrap();
         run_execute(vec![
@@ -5634,7 +5640,7 @@ source = "b.dvl"
         let attachments = base.join("attachments");
         std::fs::write(
             &rule,
-            "Rule:\n  id: events.check\n  version: 1.0.0\n\nanswer equals 2 times 21\nPrint answer\n",
+            "Rule:\n  id: events.check\n  version: 1.0.0\n\nSet answer to 2 times 21\nShow answer\n",
         )
         .unwrap();
         // No --quiet: events land in the result envelope and the journal
@@ -5663,7 +5669,7 @@ source = "b.dvl"
         let base = std::env::temp_dir().join(format!("devlish-ungoverned-{}", now_unix()));
         std::fs::create_dir_all(&base).unwrap();
         let rule = base.join("rule.dvl");
-        std::fs::write(&rule, "answer equals 1 plus 1\nPrint answer\n").unwrap();
+        std::fs::write(&rule, "Set answer to 1 plus 1\nShow answer\n").unwrap();
         let error = run_execute(vec![
             "run".to_string(),
             rule.to_string_lossy().to_string(),

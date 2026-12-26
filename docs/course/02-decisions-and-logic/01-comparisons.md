@@ -24,14 +24,15 @@ Introduce the questions a program can ask about values.
 ## First Example
 
 ```text
-invoice_amount equals 1200
-review_limit equals 1000
-needs_review equals false
-needs_review equals true if invoice_amount >= review_limit
+Set invoice_amount to 1200
+Set review_limit to 1000
+Set needs_review to false
+If invoice_amount is at least review_limit:
+  Set needs_review to true
 ```
 
 Open the example file here:
-- [01_comparisons.dvl](/Users/admin/code/devlish/docs/course/02-decisions-and-logic/examples/01_comparisons.dvl#L1)
+- [01_comparisons.dvl](examples/01_comparisons.dvl#L1)
 
 ## Big Idea
 

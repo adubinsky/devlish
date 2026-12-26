@@ -3,6 +3,6 @@
 # logarithms, trigonometry) arrive with the numeric tower (DEVL-134) and
 # arithmetic operators (DEVL-136).
 
-pi equals 3.141592653589793
-e equals 2.718281828459045
-tau equals 6.283185307179586
+Set pi to 3.141592653589793
+Set e to 2.718281828459045
+Set tau to 6.283185307179586

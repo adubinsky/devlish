@@ -1,8 +1,8 @@
 # Lesson 1.3 example: extract values from input
 
 # Start by loading the packet that contains the values.
-Load docs/course/01-values-and-names/examples/03_review_packet.txt as Document
+Read JSON from "docs/course/01-values-and-names/examples/03_review_packet.json" as Document
 
 # Explicit save names make later code predictable.
-Find invoice amount and save as invoice_amount
-Find review status and save as review_status
+Set invoice_amount to invoice amount of document
+Set review_status to review status of document

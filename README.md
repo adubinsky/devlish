@@ -1,5 +1,9 @@
 # Devlish
 
+[Upgrade existing procedures](docs/UPGRADING.md)
+
+Read the [design charter](docs/DESIGN_CHARTER.md) before proposing a language change.
+
 Your AI can say it did the work. Devlish lets you verify recorded execution.
 
 User workflows must stay inside the governed runtime. See
@@ -12,7 +16,7 @@ Status: Current entry point. Website: https://www.devlish.com
 
 Devlish is an inspectable execution and verification layer for AI work: if a
 step can be deterministic, remove it from the model; if it requires judgment,
-expose it as a named `Checkpoint`. Everything around the checkpoint is compiled
+expose it as a named `Pause for`. Everything around the checkpoint is compiled
 behavior with an identity, declared permissions, assertions, evidence, and
 replay.
 
@@ -25,11 +29,13 @@ to compile or run. MIT licensed.
 ```dvl
 Operations's Invoice Reviewer:
   review invoice using invoice amount:
-    review_needed equals false
-    review_needed equals true if invoice amount >= 10000
-    escalation_label equals "standard"
-    escalation_label equals "priority" if review_needed == true
-    respond with escalation_label
+    Set review_needed to false
+    If invoice amount is at least 10000:
+      Set review_needed to true
+    Set escalation_label to "standard"
+    If review_needed equals true:
+      Set escalation_label to "priority"
+    Return escalation_label
 ```
 
 The first method from `docs/course/04-methods-and-classes/examples/04_invoice_reviewer.dvl`.
@@ -151,17 +157,17 @@ imports. The native runner implements it with real filesystem I/O.
 
 Devlish supports:
 
-- **Variables and arithmetic**: `score equals base plus bonus`
-- **Control flow**: `If`, `Otherwise`, `While`, `Until`, `For each`, `Break`, `Continue`
+- **Variables and arithmetic**: `Set score to base plus bonus`
+- **Control flow**: `If`, `Otherwise`, `While`, `Until`, `For each`, `Stop loop`, `Start next iteration`
 - **Collections**: `list of`, `record with`, `append`, `pop`, `filter`, `map`, `sort`
 - **Built-in functions**: `count of`, `first of`, `uppercase`, `trim`, `split`, `join`; see the [current inventory](docs/STANDARD_LIBRARY_CURRENT.md)
-- **Assertions**: `Expect value equals "x" as "test-id"`
+- **Assertions**: `Record whether value equals "x" as "test-id"`
 - **Validation sentences**: `amount must be at most 10000`, `Require ... otherwise fail with`
-- **Checkpoints**: `Checkpoint "prompt"` pauses execution and returns structured
+- **Checkpoints**: `Pause for "prompt"` pauses execution and returns structured
   context for an LLM or human, then resumes
 - **File I/O**: `Read XLSX cell`, `Read PDF text`, `Export to path`
 - **Filesystem operations**: `Copy file`, `Move file`, `Create directory`, `Delete file`, `Check if exists`, `Get file info`, `List files`, `Find files matching`
-- **HTTP requests**: `Get the url at`, `Post to`, `Put to`, `Delete the url at`, `Download`
+- **HTTP requests**: `HTTP GET`, `Post to`, `Put to`, `Delete the url at`, `Download`
 - **Structured output**: `Respond with` (exit 0), `Fail with record` (exit 1)
 - **Error handling**: `Fail with`, `Require condition`, `Try`/`Otherwise`
 - **Rule governance**: `Rule:` header with id, version, effective dates
@@ -183,7 +189,7 @@ devlish mcp --tools-dir ./tools/
 claude mcp add devlish -- devlish mcp --tools-dir /path/to/tools
 ```
 
-`Ask` lines define the tool's input schema; `Respond with` returns typed JSON
+`Get name from the caller` lines define the tool's input schema; `Respond with` returns typed JSON
 and `Fail with` returns structured errors the model can parse and retry.
 Describe tools with types in `devlish.toml` manifests for richer discovery.
 

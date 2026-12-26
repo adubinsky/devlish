@@ -22,6 +22,8 @@ rough edges.
 
 ## Big Idea
 
+The caller receives the queue name and the document. The caller controls delivery.
+
 A course should not pretend the language can do something well when it cannot.
 
 Right now, Devlish is strong for:
@@ -40,7 +42,7 @@ Right now, Devlish can already do:
 - set-style helpers such as `union`, `intersection`, and `difference`
 - list and record work for beginner examples
 - `Append`
-- `Pop`
+- `Remove last item from`
 - nested field updates with `Set`
 - record field and shape checks
 
@@ -64,15 +66,17 @@ A stronger future Devlish lesson might say:
 
 ```text
 For each invoice in invoices
-  If invoice amount >= 1000
-    Route invoice to manual_review_queue
+  If invoice amount is at least 1000
+    Respond with:
+      queue: "manual_review_queue"
+      value: document
 ```
 
 That is readable and beginner-friendly.
 
 Devlish has moved a lot further in this direction with `For each`, `While`,
 `Until`, list literals, record-style data, `keys`, `values`, `entries`, `item`,
-`slice`, `Append`, `Pop`, nested `Set`, record shape checks, predicate helpers
+`slice`, `Append`, `Remove last item from`, nested `Set`, record shape checks, predicate helpers
 such as `find` and `filter`, grouping helpers, and set-style helpers. The next
 gaps are less about basic loop syntax and more about depth: richer transform
 expressions, complex nested data, stronger transform diagnostics, and clearer
@@ -80,7 +84,7 @@ teaching/debugging support.
 
 ## Related Reference
 
-- [DEVLISH_LANGUAGE_GAPS.md](/Users/admin/code/devlish/docs/DEVLISH_LANGUAGE_GAPS.md#L1)
+- [DEVLISH_LANGUAGE_GAPS.md](../../DEVLISH_LANGUAGE_GAPS.md#L1)
 
 ## Practice
 

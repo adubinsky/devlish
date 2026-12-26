@@ -208,8 +208,8 @@ fn independent_policy_blocks_changed_prompts_tool_arguments_and_responses() {
     for mode in ["prompt", "arguments", "status", "response"] {
         let source = match mode {
             "prompt" => AGENT.replace(
-                "Ask the model with prompt",
-                "Ask the model with private_case_a",
+                "Send prompt to the model",
+                "Send private case a to the model",
             ),
             "arguments" => AGENT.replace(
                 "and disposition as status",

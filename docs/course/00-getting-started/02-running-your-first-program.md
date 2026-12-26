@@ -24,8 +24,8 @@ Show the student how to run a Devlish file and observe its result.
 
 This lesson uses two almost identical files:
 
-- [01_check_notice.dvl](/Users/admin/code/devlish/docs/course/00-getting-started/examples/01_check_notice.dvl#L1)
-- [02_check_notice_missing_email.dvl](/Users/admin/code/devlish/docs/course/00-getting-started/examples/02_check_notice_missing_email.dvl#L1)
+- [01_check_notice.dvl](examples/01_check_notice.dvl#L1)
+- [02_check_notice_missing_email.dvl](examples/02_check_notice_missing_email.dvl#L1)
 
 One succeeds.
 One fails.

@@ -35,13 +35,13 @@ act on many things.
 ## Example
 
 ```text
-statuses equals list of " approved ", "pending", and "rejected"
+Set statuses to list of " approved ", "pending", and "rejected"
 
-Print count of statuses
-Print first of statuses
-Print trim first of statuses
-Print join statuses with ", "
-Print split "A|B|C" by "|"
+Show count of statuses
+Show first of statuses
+Show trim of first of statuses
+Show join statuses with ", "
+Show split "A|B|C" by "|"
 ```
 
 You can run this lesson file at:
@@ -50,29 +50,29 @@ You can run this lesson file at:
 
 ## Line By Line
 
-`statuses equals list of " approved ", "pending", and "rejected"`
+`Set statuses to list of " approved ", "pending", and "rejected"`
 
 This creates one list named `statuses`.
 The list has three items.
 
-`Print count of statuses`
+`Show count of statuses`
 
 This asks how many items are in the list.
 The result is `3`.
 
-`Print first of statuses`
+`Show first of statuses`
 
 This asks for the first item in the list.
 
-`Print trim first of statuses`
+`Show trim of first of statuses`
 
 This gets the first item, then removes extra spaces from the beginning and end.
 
-`Print join statuses with ", "`
+`Show join statuses with ", "`
 
 This turns the whole list into one string with commas between the items.
 
-`Print split "A|B|C" by "|"`
+`Show split "A|B|C" by "|"`
 
 This does the opposite kind of work.
 It starts with one string and turns it into a list.

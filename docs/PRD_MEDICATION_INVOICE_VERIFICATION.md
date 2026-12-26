@@ -205,7 +205,7 @@ When a medication invoice is submitted:
   # ----------------------------------------------------------------------------
   # Some denials can become reviews when there is a near-equivalent mapping
   # (brand/generic ambiguity, coding drift, partial NDC mismatch).
-  If decision_status is "denied"
+  If decision_status equals "denied"
     For each approved_medication in approved_list:
       # Compare similarity score between denied medication and approved item.
       Find similarity score between normalized_medication and approved_medication and save as similarity_score
@@ -221,7 +221,7 @@ When a medication invoice is submitted:
   # LIMIT VALIDATION: QUANTITY + REFILLS
   # ----------------------------------------------------------------------------
   # If currently approved, enforce quantity/refill constraints.
-  If decision_status is "approved"
+  If decision_status equals "approved"
     Find quantity limit for normalized_medication and patient_id and save as quantity_limit
     Find refill limit for normalized_medication and patient_id and save as refill_limit
 
@@ -241,7 +241,7 @@ When a medication invoice is submitted:
     decision_status equals "needs_review"
 
   # Final safety check: avoid unresolved pending status.
-  If decision_status is "pending"
+  If decision_status equals "pending"
     decision_status equals "needs_review"
     review_reason equals "no_terminal_decision_reached"
 
@@ -262,10 +262,12 @@ When a medication invoice is submitted:
     review_reason
 
   # Notification or queue routing based on terminal status.
-  If decision_status is "approved"
+  If decision_status equals "approved"
     Send Email via NotificationService to billing_team with template "invoice_approved"
   Otherwise
-    Route invoice to payment_integrity_review_queue
+    Respond with:
+      queue: "payment_integrity_review_queue"
+      value: document
 ```
 
 ## Notes for Iteration

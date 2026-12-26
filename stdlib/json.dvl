@@ -5,4 +5,4 @@
 # `Export value to "path"` which already pretty-prints JSON.
 
 # Placeholder so `Use the json module` resolves after helpers ship.
-json_module_version equals "0.1.0-placeholder"
+Set json module version to "0.1.0-placeholder"

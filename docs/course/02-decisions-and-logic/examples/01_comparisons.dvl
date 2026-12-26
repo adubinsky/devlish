@@ -1,9 +1,10 @@
 # Lesson 2.1 example: use a comparison to update a value
 
 # Set up the facts that the comparison will use.
-invoice_amount equals 1200
-review_limit equals 1000
-needs_review equals false
+Set invoice amount to 1200
+Set review limit to 1000
+Set needs review to false
 
 # The comparison is true, so this line changes needs_review to true.
-needs_review equals true if invoice_amount >= review_limit
+If invoice amount is at least review limit:
+  Set needs review to true

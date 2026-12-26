@@ -22,14 +22,15 @@ Teach that a program can remember a value by giving it a name.
 ## First Example
 
 ```text
-invoice_amount equals 1200
-review_limit equals 1000
-manual_review equals false
-manual_review equals true if invoice_amount >= review_limit
+Set invoice_amount to 1200
+Set review_limit to 1000
+Set manual_review to false
+If invoice_amount is at least review_limit:
+  Set manual_review to true
 ```
 
 Open the example file here:
-- [02_names_and_memory.dvl](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/02_names_and_memory.dvl#L1)
+- [02_names_and_memory.dvl](examples/02_names_and_memory.dvl#L1)
 
 ## Big Idea
 

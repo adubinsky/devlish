@@ -24,50 +24,53 @@ inputs:
 
 # --- Configuration ---
 
-workspace_dir equals workspace
-log_path equals workspace_dir plus "/log.md"
+Set workspace dir to workspace
+Set log path to format "{}{}" with workspace dir, "/log.md"
 
 # --- Ensure log file exists ---
 
 Check if log_path exists as log_exists
 
-If log_exists equals false:
+If log exists equals false:
   Create directory workspace_dir
-  Export "# Task Observer - Observation Log\n\nStatus key: OPEN | ACTIONED | DECLINED\n\n---\n" to log_path
+  Export "# Task Observer - Observation Log\n\nStatus key: OPEN | ACTIONED | DECLINED\n\n---\n" to log path
 
 # --- Find the next observation number ---
 
-Read text from log_path as log_content
-log_lines equals split log_content by "\n"
+Read text from log path as log content
+Set log lines to split log content by "\n"
 
-max_id equals 0
+Set max id to 0
 
-For each line in log_lines:
+For each line in log lines:
   If line contains "### Observation ":
-    after_prefix equals replace "### Observation " in line with ""
-    parts equals split after_prefix by ":"
-    id_text equals first of parts
-    id_text equals trim id_text
-    If id_text is greater than max_id:
-      max_id equals id_text times 1
+    Set after prefix to replace "### Observation " in line with ""
+    Set parts to split after prefix by ":"
+    Set id text to first of parts
+    Set id text to trim of id text
+    If id text is greater than max id:
+      Set max id to id text times 1
 
-next_id equals max_id plus 1
+Set next id to max id plus 1
 
 # --- Build and append the observation entry ---
 
-entry equals "\n### Observation " plus next_id plus ": " plus title plus "\n\n"
-entry equals entry plus "**Status:** OPEN\n"
-entry equals entry plus "**Date:** 2026-07-11\n"
-entry equals entry plus "**Session context:** " plus session_context plus "\n"
-entry equals entry plus "**Skill:** " plus skill plus "\n"
-entry equals entry plus "**Type:** " plus obs_type plus "\n"
-entry equals entry plus "**Phase/Area:** " plus phase plus "\n\n"
-entry equals entry plus "**Issue:** " plus issue plus "\n\n"
-entry equals entry plus "**Suggested improvement:** " plus suggested_improvement plus "\n\n"
-entry equals entry plus "**Principle:** " plus principle plus "\n\n---\n"
+Set entry to format "{}{}{}{}{}" with "\n### Observation ", next id, ": ", title, "\n\n"
+Set entry to format "{}{}" with entry, "**Status:** OPEN\n"
+Set entry to format "{}{}" with entry, "**Date:** 2026-07-11\n"
+Set entry to format "{}{}{}{}" with entry, "**Session context:** ", session context, "\n"
+Set entry to format "{}{}{}{}" with entry, "**Skill:** ", skill, "\n"
+Set entry to format "{}{}{}{}" with entry, "**Type:** ", obs type, "\n"
+Set entry to format "{}{}{}{}" with entry, "**Phase/Area:** ", phase, "\n\n"
+Set entry to format "{}{}{}{}" with entry, "**Issue:** ", issue, "\n\n"
+Set entry to format "{}{}{}{}" with entry, "**Suggested improvement:** ", suggested improvement, "\n\n"
+Set entry to format "{}{}{}{}" with entry, "**Principle:** ", principle, "\n\n---\n"
 
-Append entry to file log_path
+Append entry to file log path
 
 # --- Return the new observation ID ---
 
-Respond with record with next_id as observation_id and "logged" as status and log_path as log_file
+Respond with:
+  observation id: next id
+  status: "logged"
+  log file: log path

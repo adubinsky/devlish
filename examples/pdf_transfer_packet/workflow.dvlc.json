@@ -3,7 +3,7 @@
   "format_version": 0,
   "compiler_version": "0.1.0",
   "source_path": "examples/pdf_transfer_packet/workflow.dvl",
-  "source_hash": "518c7f2e0d38fec119d2e1c2119e3cca233bb641d6b0578d9b13d3136c7d446b",
+  "source_hash": "d5a711ceb6400a659660e3f265cda4818aeb2e6afad24a846ee389e8bfce07a9",
   "constant_pool": [
     "Transfer Election Statement",
     "Seller: Helio Ridge LLC",
@@ -168,102 +168,102 @@
     {
       "address": 1,
       "line": 3,
-      "source_text": "Expect transfer_packet contains \"Transfer Election Statement\" as \"transfer-election-statement\""
+      "source_text": "Record whether transfer packet contains \"Transfer Election Statement\" as \"transfer-election-statement\""
     },
     {
       "address": 2,
       "line": 3,
-      "source_text": "Expect transfer_packet contains \"Transfer Election Statement\" as \"transfer-election-statement\""
+      "source_text": "Record whether transfer packet contains \"Transfer Election Statement\" as \"transfer-election-statement\""
     },
     {
       "address": 3,
       "line": 4,
-      "source_text": "Expect transfer_packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\""
+      "source_text": "Record whether transfer packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\""
     },
     {
       "address": 4,
       "line": 4,
-      "source_text": "Expect transfer_packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\""
+      "source_text": "Record whether transfer packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\""
     },
     {
       "address": 5,
       "line": 5,
-      "source_text": "Expect transfer_packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\""
+      "source_text": "Record whether transfer packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\""
     },
     {
       "address": 6,
       "line": 5,
-      "source_text": "Expect transfer_packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\""
+      "source_text": "Record whether transfer packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\""
     },
     {
       "address": 7,
       "line": 6,
-      "source_text": "Expect transfer_packet contains \"Project: Solar Site Alpha\" as \"project-name-present\""
+      "source_text": "Record whether transfer packet contains \"Project: Solar Site Alpha\" as \"project-name-present\""
     },
     {
       "address": 8,
       "line": 6,
-      "source_text": "Expect transfer_packet contains \"Project: Solar Site Alpha\" as \"project-name-present\""
+      "source_text": "Record whether transfer packet contains \"Project: Solar Site Alpha\" as \"project-name-present\""
     },
     {
       "address": 9,
       "line": 7,
-      "source_text": "Expect transfer_packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\""
+      "source_text": "Record whether transfer packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\""
     },
     {
       "address": 10,
       "line": 7,
-      "source_text": "Expect transfer_packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\""
+      "source_text": "Record whether transfer packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\""
     },
     {
       "address": 11,
       "line": 8,
-      "source_text": "Expect transfer_packet contains \"Credit value: $250,000\" as \"credit-value-present\""
+      "source_text": "Record whether transfer packet contains \"Credit value: $250,000\" as \"credit-value-present\""
     },
     {
       "address": 12,
       "line": 8,
-      "source_text": "Expect transfer_packet contains \"Credit value: $250,000\" as \"credit-value-present\""
+      "source_text": "Record whether transfer packet contains \"Credit value: $250,000\" as \"credit-value-present\""
     },
     {
       "address": 13,
       "line": 9,
-      "source_text": "Expect transfer_packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\""
+      "source_text": "Record whether transfer packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\""
     },
     {
       "address": 14,
       "line": 9,
-      "source_text": "Expect transfer_packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\""
+      "source_text": "Record whether transfer packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\""
     },
     {
       "address": 15,
       "line": 10,
-      "source_text": "Expect transfer_packet contains \"Cost segregation report: Present\" as \"cost-seg-present\""
+      "source_text": "Record whether transfer packet contains \"Cost segregation report: Present\" as \"cost-seg-present\""
     },
     {
       "address": 16,
       "line": 10,
-      "source_text": "Expect transfer_packet contains \"Cost segregation report: Present\" as \"cost-seg-present\""
+      "source_text": "Record whether transfer packet contains \"Cost segregation report: Present\" as \"cost-seg-present\""
     },
     {
       "address": 17,
       "line": 11,
-      "source_text": "Expect transfer_packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\""
+      "source_text": "Record whether transfer packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\""
     },
     {
       "address": 18,
       "line": 11,
-      "source_text": "Expect transfer_packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\""
+      "source_text": "Record whether transfer packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\""
     },
     {
       "address": 19,
       "line": 12,
-      "source_text": "Expect transfer_packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\""
+      "source_text": "Record whether transfer packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\""
     },
     {
       "address": 20,
       "line": 12,
-      "source_text": "Expect transfer_packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\""
+      "source_text": "Record whether transfer packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\""
     },
     {
       "address": 21,
@@ -290,7 +290,7 @@
     {
       "kind": "assertion",
       "line": 3,
-      "source_text": "Expect transfer_packet contains \"Transfer Election Statement\" as \"transfer-election-statement\"",
+      "source_text": "Record whether transfer packet contains \"Transfer Election Statement\" as \"transfer-election-statement\"",
       "assertion_id": "transfer-election-statement",
       "target": "transfer_packet",
       "operator": "contains"
@@ -298,7 +298,7 @@
     {
       "kind": "assertion",
       "line": 4,
-      "source_text": "Expect transfer_packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\"",
+      "source_text": "Record whether transfer packet contains \"Seller: Helio Ridge LLC\" as \"seller-name-present\"",
       "assertion_id": "seller-name-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -306,7 +306,7 @@
     {
       "kind": "assertion",
       "line": 5,
-      "source_text": "Expect transfer_packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\"",
+      "source_text": "Record whether transfer packet contains \"Buyer: Northwind Manufacturing Inc.\" as \"buyer-name-present\"",
       "assertion_id": "buyer-name-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -314,7 +314,7 @@
     {
       "kind": "assertion",
       "line": 6,
-      "source_text": "Expect transfer_packet contains \"Project: Solar Site Alpha\" as \"project-name-present\"",
+      "source_text": "Record whether transfer packet contains \"Project: Solar Site Alpha\" as \"project-name-present\"",
       "assertion_id": "project-name-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -322,7 +322,7 @@
     {
       "kind": "assertion",
       "line": 7,
-      "source_text": "Expect transfer_packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\"",
+      "source_text": "Record whether transfer packet contains \"Site address: 1200 Desert Sun Road, Maricopa County, AZ\" as \"site-address-present\"",
       "assertion_id": "site-address-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -330,7 +330,7 @@
     {
       "kind": "assertion",
       "line": 8,
-      "source_text": "Expect transfer_packet contains \"Credit value: $250,000\" as \"credit-value-present\"",
+      "source_text": "Record whether transfer packet contains \"Credit value: $250,000\" as \"credit-value-present\"",
       "assertion_id": "credit-value-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -338,7 +338,7 @@
     {
       "kind": "assertion",
       "line": 9,
-      "source_text": "Expect transfer_packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\"",
+      "source_text": "Record whether transfer packet contains \"Placed in service date: 2025-04-30\" as \"placed-in-service-present\"",
       "assertion_id": "placed-in-service-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -346,7 +346,7 @@
     {
       "kind": "assertion",
       "line": 10,
-      "source_text": "Expect transfer_packet contains \"Cost segregation report: Present\" as \"cost-seg-present\"",
+      "source_text": "Record whether transfer packet contains \"Cost segregation report: Present\" as \"cost-seg-present\"",
       "assertion_id": "cost-seg-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -354,7 +354,7 @@
     {
       "kind": "assertion",
       "line": 11,
-      "source_text": "Expect transfer_packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\"",
+      "source_text": "Record whether transfer packet contains \"Domestic content affidavit: Present\" as \"domestic-content-present\"",
       "assertion_id": "domestic-content-present",
       "target": "transfer_packet",
       "operator": "contains"
@@ -362,7 +362,7 @@
     {
       "kind": "assertion",
       "line": 12,
-      "source_text": "Expect transfer_packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\"",
+      "source_text": "Record whether transfer packet contains \"Prevailing wage certification: Present\" as \"prevailing-wage-present\"",
       "assertion_id": "prevailing-wage-present",
       "target": "transfer_packet",
       "operator": "contains"

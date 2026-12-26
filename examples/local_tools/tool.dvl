@@ -2,7 +2,7 @@ Permissions:
   Run catalog tool "ls"
   Run catalog tool "grep"
 
-Ask "Which local program request?" as tool_request
-Run catalog tool tool_request as tool_result
-Require exit_code of tool_result equals 0 otherwise fail with "The local program failed."
+Get tool request from the caller with prompt "Which local program request?"
+Run catalog tool tool request as tool result
+Require exit code of tool result equals 0 otherwise fail with "The local program failed."
 Respond with "Local tool completed."

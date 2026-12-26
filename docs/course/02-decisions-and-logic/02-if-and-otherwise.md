@@ -23,17 +23,17 @@ Teach how a program chooses one path or another.
 ## First Example
 
 ```text
-invoice_amount equals 1200
-decision equals "approved"
+Set invoice_amount to 1200
+Set decision to "approved"
 
-If invoice_amount >= 1000
-  decision equals "needs review"
+If invoice_amount is at least 1000
+  Set decision to "needs review"
 Otherwise
-  decision equals "approved"
+  Set decision to "approved"
 ```
 
 Open the example file here:
-- [02_if_and_otherwise.dvl](/Users/admin/code/devlish/docs/course/02-decisions-and-logic/examples/02_if_and_otherwise.dvl#L1)
+- [02_if_and_otherwise.dvl](examples/02_if_and_otherwise.dvl#L1)
 
 ## Big Idea
 
@@ -53,15 +53,15 @@ An `Otherwise` block means:
 
 ## Line By Line
 
-### `decision equals "approved"`
+### `Set decision to "approved"`
 
 Start with a default answer.
 
-### `If invoice_amount >= 1000`
+### `If invoice_amount is at least 1000`
 
 Ask a question.
 
-### `decision equals "needs review"`
+### `Set decision to "needs review"`
 
 Use this answer when the condition is true.
 

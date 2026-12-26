@@ -24,12 +24,12 @@ not true.
 ## Example Program
 
 File:
-- [05_require_review_status.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/05_require_review_status.dvl#L1)
+- [05_require_review_status.dvl](examples/05_require_review_status.dvl#L1)
 
 ```text
-review_status equals "pending"
-Require review_status is "approved" otherwise fail with "Review must be approved"
-Print "ready to continue"
+Set review_status to "pending"
+Require review_status equals "approved" otherwise fail with "Review must be approved"
+Show "ready to continue"
 ```
 
 ## How To Run It
@@ -40,15 +40,15 @@ Print "ready to continue"
 
 ## What Each Line Means
 
-`review_status equals "pending"`
+`Set review_status to "pending"`
 Stores the current review status.
 
-`Require review_status is "approved" otherwise fail with "Review must be approved"`
+`Require review_status equals "approved" otherwise fail with "Review must be approved"`
 Checks whether the status is `approved`.
 
 If it is not, the program stops and shows the message `Review must be approved`.
 
-`Print "ready to continue"`
+`Show "ready to continue"`
 Would only run if the requirement passed.
 
 ## Expected Result
@@ -59,7 +59,7 @@ This program fails with:
 Review must be approved
 ```
 
-The final `Print` line does not run.
+The final `Show` line does not run.
 
 ## Why This Matters
 
@@ -77,7 +77,7 @@ That is easier for beginners to read than building the same idea from a larger
 
 1. Change `pending` to `approved` and run the file again.
 2. Change the failure message to something more specific.
-3. Add a `Print "ready to continue"` line after the `Require` and notice when it appears.
+3. Add a `Show "ready to continue"` line after the `Require` and notice when it appears.
 
 ## Check Yourself
 
@@ -87,5 +87,5 @@ That is easier for beginners to read than building the same idea from a larger
 
 ## Related Lessons
 
-- [03-fixing-a-bug.md](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/03-fixing-a-bug.md#L1)
-- [04-failing-with-a-clear-message.md](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/04-failing-with-a-clear-message.md#L1)
+- [03-fixing-a-bug.md](03-fixing-a-bug.md#L1)
+- [04-failing-with-a-clear-message.md](04-failing-with-a-clear-message.md#L1)

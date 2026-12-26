@@ -1,9 +1,10 @@
 # Lesson 1.2 example: store values under names and reuse them
 
 # These names make the threshold decision easier to read.
-invoice_amount equals 1200
-review_limit equals 1000
-manual_review equals false
+Set invoice amount to 1200
+Set review limit to 1000
+Set manual review to false
 
 # Conditional assignment changes the saved value only when the condition is true.
-manual_review equals true if invoice_amount >= review_limit
+If invoice amount is at least review limit:
+  Set manual review to true

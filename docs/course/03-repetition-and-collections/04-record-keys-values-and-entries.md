@@ -37,17 +37,21 @@ Devlish now supports those ideas directly.
 ## Example
 
 ```text
-invoice equals record with 1200 as amount and "pending" as status
-review_packet equals record with invoice as invoice and "Ada" as reviewer
-packet_keys equals keys of review_packet
-packet_entries equals entries of review_packet
-review_amount equals amount of invoice of review_packet
+Create a record named invoice:
+  amount: 1200
+  status: "pending"
+Create a record named review_packet:
+  invoice: invoice
+  reviewer: "Ada"
+Set packet_keys to keys of review_packet
+Set packet_entries to entries of review_packet
+Set review_amount to amount of invoice of review_packet
 
-Print packet_keys
-Print review_amount
+Show packet_keys
+Show review_amount
 
 For each entry in packet_entries:
-  Print key of entry
+  Show key of entry
 ```
 
 You can run this lesson file at:
@@ -56,36 +60,36 @@ You can run this lesson file at:
 
 ## Line By Line
 
-`invoice equals record with 1200 as amount and "pending" as status`
+`Create a record named invoice:`
 
 This creates one record named `invoice`.
 
-`review_packet equals record with invoice as invoice and "Ada" as reviewer`
+`Create a record named review_packet:`
 
 This creates one record named `review_packet`.
 Inside it, the `invoice` field stores the invoice record.
 That means the data is nested.
 
-`packet_keys equals keys of review_packet`
+`Set packet_keys to keys of review_packet`
 
 This asks for the names of the fields in the record.
 
-`packet_entries equals entries of review_packet`
+`Set packet_entries to entries of review_packet`
 
 This builds a collection where each item has a `key` and a `value`.
 That makes it easier to loop through the record.
 
-`review_amount equals amount of invoice of review_packet`
+`Set review_amount to amount of invoice of review_packet`
 
 This reads a nested field.
 The program first gets `invoice` from `review_packet`.
 Then it gets `amount` from that invoice record.
 
-`Print packet_keys`
+`Show packet_keys`
 
 This shows the field names.
 
-`Print review_amount`
+`Show review_amount`
 
 This shows the nested invoice amount.
 
@@ -93,7 +97,7 @@ This shows the nested invoice amount.
 
 This loops through the record entries one by one.
 
-`Print key of entry`
+`Show key of entry`
 
 This prints the field name for the current entry.
 
@@ -109,10 +113,10 @@ Keys, values, and entries make those records easier to inspect and process.
 ## Practice
 
 1. Add another field to `review_packet` and predict the new keys first.
-2. Print `values of review_packet`.
+2. Show `values of review_packet`.
 3. Add another nested field inside `invoice`.
 4. Change the loop so it prints `value of entry` instead of `key of entry`.
 
 ## Related Reference
 
-- [DEVLISH_LANGUAGE_GAPS.md](/Users/admin/code/devlish/docs/DEVLISH_LANGUAGE_GAPS.md#L1)
+- [DEVLISH_LANGUAGE_GAPS.md](../../DEVLISH_LANGUAGE_GAPS.md#L1)

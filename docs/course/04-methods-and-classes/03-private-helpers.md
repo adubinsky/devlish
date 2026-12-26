@@ -23,7 +23,7 @@ points.
 ## First Example
 
 Open the example file here:
-- [03_private_helper.dvl](/Users/admin/code/devlish/docs/course/04-methods-and-classes/examples/03_private_helper.dvl#L1)
+- [03_private_helper.dvl](examples/03_private_helper.dvl#L1)
 
 ## Big Idea
 

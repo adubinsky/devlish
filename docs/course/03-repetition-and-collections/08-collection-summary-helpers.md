@@ -40,19 +40,19 @@ Devlish now includes a few helpers for those jobs:
 
 ## Example File
 
-- [09_collection_summary_helpers.dvl](/Users/admin/code/devlish/docs/course/03-repetition-and-collections/examples/09_collection_summary_helpers.dvl#L1)
+- [09_collection_summary_helpers.dvl](examples/09_collection_summary_helpers.dvl#L1)
 
 ## Example
 
 ```text
-nested_statuses equals list of list of "approved" and "pending", and list of "approved" and "rejected"
-flattened_statuses equals flatten nested_statuses
-unique_statuses equals unique of flattened_statuses
-smallest_amount equals minimum of list of 1200, 300, and 800
-largest_amount equals maximum of list of 1200, 300, and 800
-Print count of unique_statuses
-Print smallest_amount
-Print largest_amount
+Set nested_statuses to list of list of "approved" and "pending", and list of "approved" and "rejected"
+Set flattened_statuses to flatten nested_statuses
+Set unique_statuses to unique of flattened_statuses
+Set smallest_amount to minimum of list of 1200, 300, and 800
+Set largest_amount to maximum of list of 1200, 300, and 800
+Show count of unique_statuses
+Show smallest_amount
+Show largest_amount
 ```
 
 ## How To Run It

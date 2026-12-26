@@ -161,7 +161,7 @@ fn explicit_tool_permission_and_policy_allow_only_the_planned_request() {
         "  Call language models",
         "  Call language models\n  Run catalog tool \"approved\"",
     );
-    let policy = EffectPolicy::new(compile("Rule:\n  id: test.tools\n  version: 1.0.0\nRespond with record with true as allow and \"Synthetic approval\" as reason\n")).unwrap();
+    let policy = EffectPolicy::new(compile("Rule:\n  id: test.tools\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Synthetic approval\"\n")).unwrap();
     for (tool, allowed) in [("approved", true), ("other", false)] {
         let request = json!({"tool_id":tool,"arguments":["input"]});
         let mut host = Host {

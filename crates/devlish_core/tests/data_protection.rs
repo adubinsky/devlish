@@ -122,7 +122,9 @@ fn disclosure_examples_enforce_every_golden_case_at_the_host_boundary() {
 #[test]
 fn audit_explanations_preserve_quoted_separators_and_unicode() {
     // Arrange: policy text must survive compilation verbatim.
-    let source = r#"Respond with record with true as allow and "NPPI, IP and café as text: \"review and approve\"." as reason"#;
+    let source = r#"Respond with:
+  allow: true
+  reason: "NPPI, IP and café as text: \"review and approve\".""#;
     let package = serde_json::from_str(
         &compile_source_to_json(
             source,

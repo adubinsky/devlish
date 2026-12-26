@@ -15,26 +15,26 @@ Teach that a program can give an existing value a clearer name.
 ## Vocabulary
 
 - bind
-- alias
+- copy
 - rename
 - readability
 
 ## First Example
 
 ```text
-Load docs/course/01-values-and-names/examples/03_review_packet.txt as Document
-Alias Document as Packet
+Read JSON from "docs/course/01-values-and-names/examples/03_review_packet.json" as Document
+Set Packet to Document
 ```
 
 Open the example file here:
-- [04_binding_aliases.dvl](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/04_binding_aliases.dvl#L1)
+- [04_binding_aliases.dvl](examples/04_binding_aliases.dvl#L1)
 
 ## Big Idea
 
 Sometimes the original name works, but another name makes the next few lines
 easier to read.
 
-An alias gives the same value another readable name.
+Use `Set` to copy a value. Changing the copy leaves the original unchanged.
 
 ## Run It
 
@@ -46,4 +46,4 @@ An alias gives the same value another readable name.
 
 1. Change `Packet` to `WorkingPacket`.
 2. Run the file again.
-3. Check the debug results to confirm the new alias name.
+3. Check the debug results to confirm the new name.

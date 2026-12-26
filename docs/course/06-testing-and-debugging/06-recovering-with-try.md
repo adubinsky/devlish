@@ -41,20 +41,20 @@ If something inside it fails, the `Otherwise:` block runs as the fallback.
 
 ## Example File
 
-- [06_try_recovery.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/06_try_recovery.dvl#L1)
+- [06_try_recovery.dvl](examples/06_try_recovery.dvl#L1)
 
 ## Example
 
 ```text
-review_status equals "pending"
+Set review_status to "pending"
 
 Try:
-  Require review_status is "approved" otherwise fail with "Review must be approved"
+  Require review_status equals "approved" otherwise fail with "Review must be approved"
 Otherwise:
-  review_status equals "manual_review"
-  Print "used fallback"
+  Set review_status to "manual_review"
+  Show "used fallback"
 
-Print review_status
+Show review_status
 ```
 
 ## How To Run It
@@ -93,7 +93,7 @@ They can also:
 ## Try This
 
 1. Change `review_status` to `"approved"` and run the file again.
-2. Remove the `Print "used fallback"` line and compare the output.
+2. Remove the `Show "used fallback"` line and compare the output.
 3. Change the fallback value from `"manual_review"` to `"needs_attention"`.
 
 ## Check Yourself

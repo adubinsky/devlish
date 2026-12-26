@@ -30,7 +30,7 @@ Current implemented slice:
 - `devlish run *.dvlc.json --input '{...}'` executes bytecode through the local
   bytecode VM
 - `examples/bytecode_wasm/review_score.dvl` demonstrates Ask, arithmetic,
-  branch, Print, and Export
+  branch, Show, and Export
 - `scripts/build_wasm_runner.sh` builds the WASM-hosted bytecode VM
 - `crates/devlish_wasm_runner/js/index.mjs` provides the JavaScript host wrapper
 - `examples/bytecode_wasm/node/run.mjs` runs the same bytecode from Node through
@@ -114,15 +114,15 @@ Expected summary:
 Use one intentionally small workflow:
 
 ```text
-Ask "Customer tier?" as customer tier
-base score equals 10
-bonus score equals 5
-review score equals base_score plus bonus_score
+Get customer tier from the caller with prompt "Customer tier?"
+Set base score to 10
+Set bonus score to 5
+Set review score to base_score plus bonus_score
 
 If customer_tier is "priority"
-  review score equals review_score plus 10
+  Set review score to review_score plus 10
 
-Print review_score
+Show review_score
 Export review_score to "tmp/review-score.json"
 ```
 

@@ -21,7 +21,7 @@ The [agent](agent.dvl) declares one exact, case-sensitive logical tool ID:
 Permissions:
   Run catalog tool "public-grep"
 
-Ask "Which catalog request?" as tool_request
+Get tool_request from the caller with prompt "Which catalog request?"
 Run catalog tool tool_request as tool_result
 ```
 

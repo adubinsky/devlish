@@ -4,7 +4,7 @@ Then run should succeed
 Then return value should equal "needs_review"
 Then final_label should equal "needs_review"
 
-Scenario "class file can import another class file"
+Scenario "class method returns the label from an imported fragment"
 When I run "../examples/06_importing_class_files.dvl" method "review_invoice" with []
 Then run should succeed
 Then return value should equal "ready"

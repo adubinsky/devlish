@@ -6,8 +6,10 @@ Rule:
 Permissions:
   Call language models
 
-Ask "Which document batch should be checked?" as batch
-Ask JEV with batch as evaluation
+Get batch from the caller with prompt "Which document batch should be checked?"
+Send batch to JEV and save as evaluation
 
 # Results stay inside the governed run unless the response policy approves them.
-Respond with record with "Document checks evaluated. Review results before changing checklist state." as message and evaluation as evaluation
+Respond with:
+  message: "Document checks evaluated. Review results before changing checklist state."
+  evaluation: evaluation

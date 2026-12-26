@@ -144,8 +144,8 @@ fn tool_timeout_is_rejected_independently_of_output_limits() {
 fn cli_posture_denials_and_replay_use_real_tools_without_reexecuting_them() {
     let root = Fixture::new();
     root.script("localtool", "printf 'public output'; printf x >> marker");
-    fs::write(root.0.join("agent.dvl"), "Permissions:\n  Run catalog tool \"localtool\"\n\nrequest equals record with \"localtool\" as tool_id and list of \"\" as arguments\nRun catalog tool request as result\nRespond with \"Done.\"\n").unwrap();
-    let policy = "Rule:\n  id: local.policy\n  version: 1.0.0\n\nAsk \"Effect?\" as effect\nIf effect equals \"respond\":\n  Respond with record with true as allow and \"Fixed acknowledgement allowed.\" as reason\nRespond with record with \"abstain\" as decision and \"No tool rule matches.\" as reason\n";
+    fs::write(root.0.join("agent.dvl"), "Permissions:\n  Run catalog tool \"localtool\"\n\nCreate a record named request:\n  tool_id: \"localtool\"\n  arguments: list of \"\"\nRun catalog tool request as result\nRespond with \"Done.\"\n").unwrap();
+    let policy = "Rule:\n  id: local.policy\n  version: 1.0.0\n\nGet effect from the caller with prompt \"Effect?\"\nIf effect equals \"respond\":\n  Respond with:\n    allow: true\n    reason: \"Fixed acknowledgement allowed.\"\nDefer to the operator's default decision because \"No tool rule matches.\"\n";
     fs::write(root.0.join("policy.dvl"), policy).unwrap();
     for (source, output) in [("agent.dvl", "agent.json"), ("policy.dvl", "policy.json")] {
         assert!(root
@@ -271,7 +271,7 @@ fn cli_posture_denials_and_replay_use_real_tools_without_reexecuting_them() {
     assert!(!denied.status.success());
     fs::write(
         root.0.join("policy.dvl"),
-        policy.replace("\"abstain\" as decision", "\"deny\" as decision"),
+        policy.replace("Defer to the operator's default decision", "Deny the request"),
     )
     .unwrap();
     let explicit = root.cli(&[

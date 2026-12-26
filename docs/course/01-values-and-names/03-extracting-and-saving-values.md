@@ -24,15 +24,15 @@ steps.
 ## First Example
 
 ```text
-Load docs/course/01-values-and-names/examples/03_review_packet.txt as Document
+Read JSON from "docs/course/01-values-and-names/examples/03_review_packet.json" as Document
 
-Find invoice amount and save as invoice_amount
-Find review status and save as review_status
+Set invoice_amount to invoice amount of document
+Set review_status to review status of document
 ```
 
 Open the files here:
-- [03_extract_and_save.dvl](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/03_extract_and_save.dvl#L1)
-- [03_review_packet.txt](/Users/admin/code/devlish/docs/course/01-values-and-names/examples/03_review_packet.txt#L1)
+- [03_extract_and_save.dvl](examples/03_extract_and_save.dvl#L1)
+- [03_review_packet.json](examples/03_review_packet.json#L1)
 
 ## Big Idea
 

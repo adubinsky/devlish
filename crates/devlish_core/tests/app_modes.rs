@@ -74,20 +74,37 @@ fn no_arguments_opens_harness_and_local_help_needs_no_model() {
 #[test]
 fn interactive_harness_runs_literal_paths_through_policy_and_recording() {
     let f = Fixture::new();
-    fs::write(f.0.join("workflow with spaces.dvl"), "Respond with \"Local result\"\n").unwrap();
-    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.interactive\n  version: 1.0.0\nRespond with record with true as allow and \"Test approval\" as reason\n").unwrap();
+    fs::write(
+        f.0.join("workflow with spaces.dvl"),
+        "Respond with \"Local result\"\n",
+    )
+    .unwrap();
+    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.interactive\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Test approval\"\n").unwrap();
     let out = f.prompt("/run workflow with spaces.dvl\n/exit\n");
     assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Local result"), "stdout={} stderr={}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Local result"),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(!String::from_utf8_lossy(&out.stderr).contains("failed"));
-    assert!(fs::read_dir(f.0.join(".devlish/sessions")).unwrap().next().is_some());
+    assert!(fs::read_dir(f.0.join(".devlish/sessions"))
+        .unwrap()
+        .next()
+        .is_some());
 }
 
 #[test]
 fn explicit_harness_opens_interactive_mode_without_credentials() {
     let f = Fixture::new();
     for args in [vec!["harness"], vec!["harness", "interactive"]] {
-        let out = f.command().args(args).stdin(Stdio::null()).output().unwrap();
+        let out = f
+            .command()
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         assert!(out.status.success());
         assert!(String::from_utf8_lossy(&out.stdout).contains("harness"));
         assert!(!f.0.join(".devlish/sessions").exists());
@@ -99,7 +116,7 @@ fn file_modes_compile_in_memory_and_preserve_input_and_failures() {
     let f = Fixture::new();
     fs::write(
         f.0.join("workflow.dvl"),
-        "Ask \"Name?\" as name\nRespond with name\n",
+        "Get name from the caller with prompt \"Name?\"\nRespond with name\n",
     )
     .unwrap();
     for mode in ["--run", "-r"] {
@@ -196,7 +213,7 @@ fn prompt_turns_use_real_devlish_model_effects_conversation_and_policy_logs() {
 #[test]
 fn explicit_prompt_policy_denial_blocks_model_before_credentials_or_network() {
     let f = Fixture::new();
-    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: prompt.denial\n  version: 1.0.0\n\nRespond with record with false as allow and \"Company policy prohibits outbound messages.\" as reason\n").unwrap();
+    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: prompt.denial\n  version: 1.0.0\n\nRespond with:\n  allow: false\n  reason: \"Company policy prohibits outbound messages.\"\n").unwrap();
     let out = f.prompt("A prohibited message\n/exit\n");
     let text = format!(
         "{}{}",
@@ -270,7 +287,7 @@ fn server_serves_public_files_and_named_app_routes() {
     fs::write(f.0.join("public/index.html"), "<h1>site</h1>").unwrap();
     fs::write(
         f.0.join("ok.dvl"),
-        "Ask \"Label?\" as label\nRespond with record with label as label\n",
+        "Get label from the caller with prompt \"Label?\"\nRespond with:\n  label: label\n",
     )
     .unwrap();
     fs::write(
@@ -328,16 +345,13 @@ fn server_serves_public_files_and_named_app_routes() {
     let routed = routed.expect("named route");
     assert_eq!(routed.status(), 200);
     assert_eq!(
-        routed.header("Access-Control-Allow-Origin").map(str::to_string),
+        routed
+            .header("Access-Control-Allow-Origin")
+            .map(str::to_string),
         Some("*".to_string())
     );
     let body: Value = routed.into_json().unwrap();
-    assert_eq!(
-        body["response"]["label"],
-        json!("hello"),
-        "{}",
-        body
-    );
+    assert_eq!(body["response"]["label"], json!("hello"), "{}", body);
 }
 
 #[test]
@@ -386,8 +400,8 @@ fn custom_prompt_program_uses_the_same_local_tools_and_operator_posture() {
     let f = Fixture::new();
     fs::write(f.0.join("localtool"), "#!/bin/sh\nprintf x >> marker\n").unwrap();
     fs::set_permissions(f.0.join("localtool"), fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(f.0.join(".devlish/agent.dvl"), "Permissions:\n  Run catalog tool \"localtool\"\n\nrequest equals record with \"localtool\" as tool_id and list of \"\" as arguments\nRun catalog tool request as result\nRespond with \"Done.\"\n").unwrap();
-    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: prompt.local_policy\n  version: 1.0.0\n\nAsk \"Effect?\" as effect\nIf effect equals \"respond\":\n  Respond with record with true as allow and \"Acknowledgement permitted.\" as reason\nRespond with record with \"abstain\" as decision and \"Use the operator default.\" as reason\n").unwrap();
+    fs::write(f.0.join(".devlish/agent.dvl"), "Permissions:\n  Run catalog tool \"localtool\"\n\nCreate a record named request:\n  tool_id: \"localtool\"\n  arguments: list of \"\"\nRun catalog tool request as result\nRespond with \"Done.\"\n").unwrap();
+    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: prompt.local_policy\n  version: 1.0.0\n\nGet effect from the caller with prompt \"Effect?\"\nIf effect equals \"respond\":\n  Respond with:\n    allow: true\n    reason: \"Acknowledgement permitted.\"\nDefer to the operator's default decision because \"Use the operator default.\"\n").unwrap();
     for (posture, allowed) in [
         ("deny-unless-allowed", false),
         ("allow-unless-forbidden", true),
@@ -422,7 +436,7 @@ fn prompt_operator_limits_cap_custom_workflow_attempts() {
     for (total, expected, success) in [(4, "xxx", true), (2, "xx", false)] {
         let f = Fixture::new();
         fs::write(f.0.join(".devlish/agent.dvl"), "Permissions:\n  Write files to \"marker\"\nAppend \"x\" to file \"marker\"\nAppend \"x\" to file \"marker\"\nAppend \"x\" to file \"marker\"\nRespond with \"Done.\"\n").unwrap();
-        fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.prompt_limits\n  version: 1.0.0\nRespond with record with true as allow and \"Synthetic fixture permitted.\" as reason\n").unwrap();
+        fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.prompt_limits\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Synthetic fixture permitted.\"\n").unwrap();
         fs::write(f.0.join(".devlish/limits.json"), json!({"instruction_limit":50000,"effect_budget":{"total":total,"per_effect":{"write_file":std::cmp::min(3,total),"respond":1}}}).to_string()).unwrap();
         let out = f.prompt("Run\n/exit\n");
         assert!(out.status.success());
@@ -485,11 +499,15 @@ Respond with "done"
   id: test.harness.policy
   version: 1.0.0
 
-Ask "Which effect?" as effect
-Ask "Request?" as request
+Get effect from the caller with prompt "Which effect?"
+Get request from the caller with prompt "Request?"
 If effect equals "respond":
-  Respond with record with true as allow and "Response allowed." as reason
-Respond with record with false as allow and "Denied by default." as reason
+  Respond with:
+    allow: true
+    reason: "Response allowed."
+Respond with:
+  allow: false
+  reason: "Denied by default."
 "#,
     )
     .unwrap();
@@ -592,7 +610,7 @@ fn harness_requires_policy_and_enforces_recorded_budget_and_append() {
     assert!(!missing.status.success());
     assert!(!f.0.join("state.log").exists());
     fs::create_dir_all(f.0.join(".devlish")).unwrap();
-    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.harness.limits\n  version: 1.0.0\n\nAsk \"Effect?\" as effect\nIf effect equals \"write_file\" or effect equals \"respond\":\n  Respond with record with true as allow and \"Allowed fixture.\" as reason\nRespond with record with false as allow and \"Denied.\" as reason\n").unwrap();
+    fs::write(f.0.join(".devlish/policy.dvl"), "Rule:\n  id: test.harness.limits\n  version: 1.0.0\n\nGet effect from the caller with prompt \"Effect?\"\nIf effect equals \"write_file\" or effect equals \"respond\":\n  Respond with:\n    allow: true\n    reason: \"Allowed fixture.\"\nRespond with:\n  allow: false\n  reason: \"Denied.\"\n").unwrap();
     let limits = f.0.join(".devlish/limits.json");
     fs::write(&limits, r#"{"instruction_limit":50000,"effect_budget":{"total":3,"per_effect":{"write_file":2,"respond":1}}}"#).unwrap();
     let run = f
@@ -665,7 +683,7 @@ fn harness_recorder_failure_prevents_effects() {
         "Permissions:\n  Write files to \"marker\"\nExport \"x\" to \"marker\"\n",
     )
     .unwrap();
-    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.harness.recorder\n  version: 1.0.0\n\nRespond with record with true as allow and \"Allowed.\" as reason\n").unwrap();
+    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.harness.recorder\n  version: 1.0.0\n\nRespond with:\n  allow: true\n  reason: \"Allowed.\"\n").unwrap();
     let out = f
         .command()
         .args([
@@ -685,7 +703,7 @@ fn harness_recorder_failure_prevents_effects() {
 fn harness_policy_cannot_grant_undeclared_file_permissions() {
     let f = Fixture::new();
     fs::write(f.0.join("workflow.dvl"), "Export \"x\" to \"marker\"\n").unwrap();
-    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.allow\n  version: 1.0.0\nRespond with record with true as allow and \"Allowed.\" as reason\n").unwrap();
+    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.allow\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Allowed.\"\n").unwrap();
     let run = f
         .command()
         .args(["harness", "run", "workflow.dvl"])
@@ -711,7 +729,7 @@ fn harness_resume_requires_fresh_operator_policy_and_limits() {
         .unwrap()
         .status
         .success());
-    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.resume\n  version: 1.0.0\nRespond with record with false as allow and \"Denied.\" as reason\n").unwrap();
+    fs::write(f.0.join("policy.dvl"), "Rule:\n  id: test.resume\n  version: 1.0.0\nRespond with:\n  allow: false\n  reason: \"Denied.\"\n").unwrap();
     let denied = f
         .command()
         .args(["harness", "resume", "session.json"])
@@ -786,7 +804,7 @@ fn harness_generation_installs_valid_pair_without_executable_permissions() {
     fs::write(f.0.join("config.toml"), format!("default_provider = \"ollama\"\ndefault_model = \"test-model\"\n[ollama]\nbase_url = \"http://{}\"\n", server.server_addr())).unwrap();
     fs::write(f.0.join("contract.txt"), "Return a greeting.").unwrap();
     let program = "Respond with \"hello\"\n";
-    let policy = "Rule:\n  id: test.generated\n  version: 1.0.0\nRespond with record with true as allow and \"Greeting response.\" as reason\n";
+    let policy = "Rule:\n  id: test.generated\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"Greeting response.\"\n";
     let payload = json!({"program":program,"policy":policy});
     let worker = std::thread::spawn(move || {
         let request = server
@@ -840,5 +858,55 @@ fn harness_generation_installs_valid_pair_without_executable_permissions() {
                 & 0o777,
             0o600
         );
+    }
+}
+
+#[test]
+fn describe_reads_the_manual_without_running_the_procedure() {
+    let f = Fixture::new();
+    fs::write(
+        f.0.join("skill.dvl"),
+        "Skill: Check files\nPurpose:\n  Check the report.\nInputs:\n  report\nResults:\n  status\nProcedure:\n  Fail with \"Unexpected execution\"",
+    )
+    .unwrap();
+
+    let result = f
+        .command()
+        .args(["describe", "skill.dvl"])
+        .output()
+        .unwrap();
+
+    assert!(result.status.success(), "{:?}", result);
+    let manual = String::from_utf8(result.stdout).unwrap();
+    assert!(manual.contains("Check the report."));
+    assert!(!manual.contains("Unexpected execution"));
+}
+
+#[test]
+fn new_project_templates_compile_with_the_current_language() {
+    let fixture = Fixture::new();
+    let result = fixture.command().args(["new", "review"]).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for path in ["review/main.dvl", "review/examples/sample.dvl"] {
+        let result = fixture
+            .command()
+            .args(["compile", path, "--target", "bytecode"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{path}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let program: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(program["instructions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["op"] == "RESPOND"));
     }
 }

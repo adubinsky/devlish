@@ -26,15 +26,15 @@ step by step.
 In this lesson, we will use a very small Devlish program:
 
 ```text
-Load docs/course/00-getting-started/examples/01_notice.txt as Document
+Read text from "docs/course/00-getting-started/examples/01_notice.txt" as Document
 
-Document must contain payment terms
-Document must contain contact email
+Require document contains "payment terms"
+Require document contains "contact email"
 ```
 
 You can open the example files here:
-- [01_check_notice.dvl](/Users/admin/code/devlish/docs/course/00-getting-started/examples/01_check_notice.dvl#L1)
-- [01_notice.txt](/Users/admin/code/devlish/docs/course/00-getting-started/examples/01_notice.txt#L1)
+- [01_check_notice.dvl](examples/01_check_notice.dvl#L1)
+- [01_notice.txt](examples/01_notice.txt#L1)
 
 ## Big Idea
 
@@ -66,7 +66,7 @@ succeed.
 
 ## Line By Line
 
-### `Load docs/course/00-getting-started/examples/01_notice.txt as Document`
+### `Read text from "docs/course/00-getting-started/examples/01_notice.txt" as Document`
 
 This tells the program what to work on.
 
@@ -76,7 +76,7 @@ This tells the program what to work on.
 
 At this point, the program knows what its input is.
 
-### `Document must contain payment terms`
+### `Require document contains "payment terms"`
 
 This is the first check.
 
@@ -86,7 +86,7 @@ The program looks inside the loaded document and asks:
 
 If the phrase is missing, this check fails.
 
-### `Document must contain contact email`
+### `Require document contains "contact email"`
 
 This is the second check.
 
@@ -125,10 +125,10 @@ That still counts as output because the program has produced a visible result.
 
 ## Try One Small Change
 
-Open [01_check_notice.dvl](/Users/admin/code/devlish/docs/course/00-getting-started/examples/01_check_notice.dvl#L1) and change one line to this:
+Open [01_check_notice.dvl](examples/01_check_notice.dvl#L1) and change one line to this:
 
 ```text
-Document must contain office address
+Require document contains "office address"
 ```
 
 Then run the file again.
@@ -140,7 +140,7 @@ It should fail, because the sample notice does not contain that phrase.
 ## Check Yourself
 
 1. What is the input in this program?
-   The input is the text file [01_notice.txt](/Users/admin/code/devlish/docs/course/00-getting-started/examples/01_notice.txt#L1).
+   The input is the text file [01_notice.txt](examples/01_notice.txt#L1).
 
 2. What work does the program do?
    It checks whether the document contains required phrases.
@@ -150,7 +150,7 @@ It should fail, because the sample notice does not contain that phrase.
 
 ## Practice
 
-1. In your own words, explain what `Load ... as Document` means.
+1. In your own words, explain what `Read JSON from "packet.json" as Document` means.
 2. Add a third check that should pass.
 3. Add a third check that should fail.
 4. Run the program after each change and describe what happened.

@@ -28,12 +28,12 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     syntax: "Until <condition>:\n  <body>",
     description: "Loop that repeats until the condition becomes true.",
   },
-  Break: {
-    syntax: "Break",
+  "Stop loop": {
+    syntax: "Stop loop",
     description: "Exit the current loop immediately.",
   },
-  Continue: {
-    syntax: "Continue",
+  "Start next iteration": {
+    syntax: "Start next iteration",
     description: "Skip to the next iteration of the current loop.",
   },
   Try: {
@@ -43,16 +43,20 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
   },
 
   // I/O
-  Print: {
-    syntax: "Print <value>",
+  "Show": {
+    syntax: "Show <value>",
     description: "Output a value to the console.",
   },
-  Ask: {
-    syntax: 'Ask "prompt" as <name>',
+  Add: {
+    syntax: 'Add <number> to <number> and save as <result>',
+    description: "Calculate the sum of two numbers.",
+  },
+  "Get": {
+    syntax: 'Get <name> from the caller with prompt "prompt"',
     description: "Show a prompt and save the user's input as a variable.",
   },
-  Load: {
-    syntax: 'Load "file.txt" as Document',
+  "Read text from": {
+    syntax: 'Read text from "file.txt" as Document',
     description: "Read a file into context as a named variable.",
   },
   Import: {
@@ -64,21 +68,41 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     syntax: 'Export <value> to "path.json"',
     description: "Write a value to a file. Records and lists are serialized as JSON.",
   },
-  Write: {
-    syntax: 'Write <value> to "path.txt"',
-    description: "Write text to a file.",
+  Overwrite: {
+    syntax: 'Overwrite <value> to file "path.txt"',
+    description: "Replace the contents of a file.",
   },
   Append: {
-    syntax: 'Append <value> to file "path.txt"',
-    description: "Append text to an existing file (or create it).",
+    syntax: 'Append <value> to <list>\nAppend <value> to <list> only if it is absent\nAppend <value> to file "path.txt"',
+    description: "Place an item at the end of a list or write text at the end of a file.",
   },
-  Checkpoint: {
-    syntax: 'Checkpoint "Review before continuing"',
+  "Pause for": {
+    syntax: 'Pause for "Review before continuing"',
     description:
       "Pause execution and return context to the caller. Used for LLM-assisted review points.",
   },
 
   // Structured output
+  "Return": {
+    syntax: "Return <value>",
+    description: "End this method and give its caller a value.",
+  },
+  "Read the current": {
+    syntax: "Read the current ISO time as <now>",
+    description: "Read the clock.",
+  },
+  "Draw": {
+    syntax: "Draw a random number between 1 and 6 as <roll>",
+    description: "Draw a number from a range.",
+  },
+  "Defer": {
+    syntax: "Defer to the operator's default decision because \"<reason>\"",
+    description: "Leave the policy decision to the operator.",
+  },
+  "Find the first match for": {
+    syntax: "Find the first match for entry in <rows> where <status of entry equals true> and save as <result>",
+    description: "Save the first matching item.",
+  },
   Respond: {
     syntax: "Respond with <value>",
     description:
@@ -93,8 +117,8 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     syntax: 'Require <condition> otherwise fail with "message"',
     description: "Assert a condition. If false, stops with the given error message.",
   },
-  Expect: {
-    syntax: 'Expect <value> equals <expected> as "test-id"',
+  "Record whether": {
+    syntax: 'Record whether <value> equals <expected> as "test-id"',
     description: "Test assertion. Records pass/fail without stopping. Use --test for exit code.",
   },
 
@@ -113,8 +137,8 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
   },
 
   // HTTP
-  Get: {
-    syntax: 'Get the url at "https://api.example.com" as response',
+  "HTTP GET": {
+    syntax: 'HTTP GET "https://api.example.com" as response',
     description: "HTTP GET request. Response is a record with status, content_type, and body.",
   },
   Post: {
@@ -159,8 +183,8 @@ const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     syntax: 'Check if "path" exists as <name>',
     description: "Check whether a path exists. Stores true or false.",
   },
-  "Get file info": {
-    syntax: 'Get file info for "path" as <name>',
+  "Read file information": {
+    syntax: 'Read file information for "path" as <name>',
     description:
       "Get file metadata: a record with path, type (file/directory/symlink), size (bytes), and modified (Unix timestamp).",
   },

@@ -38,13 +38,13 @@ Devlish now supports all three of these ideas directly.
 ## Example
 
 ```text
-statuses equals list of " approved ", "pending", and "rejected"
-cleaned_statuses equals map statuses to trim item
-kept_statuses equals reject cleaned_statuses where item is "pending"
-status_count equals reduce kept_statuses starting at 0 with total and item to total plus 1
+Set statuses to list of " approved ", "pending", and "rejected"
+Set cleaned_statuses to map statuses to trim of item
+Set kept_statuses to reject cleaned_statuses where item equals "pending"
+Set status_count to reduce kept_statuses starting at 0 with total and item to total plus 1
 
-Print first of cleaned_statuses
-Print status_count
+Show first of cleaned_statuses
+Show status_count
 ```
 
 You can run this lesson file at:
@@ -53,33 +53,33 @@ You can run this lesson file at:
 
 ## Line By Line
 
-`statuses equals list of " approved ", "pending", and "rejected"`
+`Set statuses to list of " approved ", "pending", and "rejected"`
 
 This creates a starting list.
 
-`cleaned_statuses equals map statuses to trim item`
+`Set cleaned_statuses to map statuses to trim of item`
 
 `map` goes through the list one item at a time.
 For each item, it runs the expression after `to`.
 Here, it trims extra spaces from each status.
 
-`kept_statuses equals reject cleaned_statuses where item is "pending"`
+`Set kept_statuses to reject cleaned_statuses where item equals "pending"`
 
 `reject` removes items that match the rule after `where`.
 Here, the program throws away `"pending"`.
 
-`status_count equals reduce kept_statuses starting at 0 with total and item to total plus 1`
+`Set status_count to reduce kept_statuses starting at 0 with total and item to total plus 1`
 
 `reduce` combines many items into one final value.
 It starts with `0`.
 Then for each item, it calculates the next `total`.
 Because the expression says `total plus 1`, this program counts the kept items.
 
-`Print first of cleaned_statuses`
+`Show first of cleaned_statuses`
 
 This shows the first cleaned value.
 
-`Print status_count`
+`Show status_count`
 
 This shows the final count.
 
@@ -97,10 +97,10 @@ That is a real programming pattern, not just a Devlish pattern.
 ## Practice
 
 1. Change the item rejected by the program.
-2. Replace `trim item` with another expression that changes each item.
+2. Replace `trim of item` with another expression that changes each item.
 3. Predict the final count before you run the file.
 4. Change the starting list so only one item remains after `reject`.
 
 ## Related Reference
 
-- [DEVLISH_LANGUAGE_GAPS.md](/Users/admin/code/devlish/docs/DEVLISH_LANGUAGE_GAPS.md#L1)
+- [DEVLISH_LANGUAGE_GAPS.md](../../DEVLISH_LANGUAGE_GAPS.md#L1)

@@ -23,7 +23,7 @@ fn compile(source: &str) -> Value {
     .unwrap()
 }
 fn run(source: &str, allow: bool, effects: &[&str], limit: u64) -> GovernedRun {
-    let policy = EffectPolicy::new(compile(&format!("Rule:\n  id: test.runner\n  version: 1.0.0\nRespond with record with {allow} as allow and \"{PRIVATE}\" as reason"))).unwrap();
+    let policy = EffectPolicy::new(compile(&format!("Rule:\n  id: test.runner\n  version: 1.0.0\nRespond with:\n  allow: {allow}\n  reason: \"{PRIVATE}\""))).unwrap();
     GovernedRun::new(
         compile(source),
         json!({"secret":PRIVATE}),
@@ -78,7 +78,7 @@ impl PolicyRecorder for Recorder {
 
 #[test]
 fn unicode_concatenation_response_remains_governed_and_recorded() {
-    let source = "html equals \"界🙂\" plus \" · Items: \" plus count of list of 1, 2\nRespond with html";
+    let source = "Set items to list of 1, 2\nSet html to format \"界🙂 · Items: {}\" with count of items\nRespond with html";
     for (allow, effects, approved) in [
         (true, vec!["respond"], true),
         (false, vec!["respond"], false),
@@ -145,10 +145,10 @@ fn loop_control_closes_exited_recovery_blocks() {
     let mut mismatches = Vec::new();
     for loop_header in [
         "While n is less than 2",
-        "Until n is 2",
+        "Until n equals 2",
         "For each item in list of 1, 2",
     ] {
-        for control in ["n equals n", "Break", "Continue"] {
+        for control in ["Set n to n", "Stop loop", "Start next iteration"] {
             for nested in [false, true] {
                 let body = if nested {
                     format!("    Try:\n      {control}\n    Otherwise:\n      Respond with \"stale inner\"")
@@ -156,7 +156,7 @@ fn loop_control_closes_exited_recovery_blocks() {
                     format!("    {control}")
                 };
                 let source = format!(
-                    "n equals 0\n{loop_header}:\n  n equals n plus 1\n  Try:\n{body}\n  Otherwise:\n    Respond with \"stale outer\"\nFail with \"outside recovery\""
+                    "Set n to 0\n{loop_header}:\n  Set n to n plus 1\n  Try:\n{body}\n  Otherwise:\n    Respond with \"stale outer\"\nFail with \"outside recovery\""
                 );
                 let mut host = Host::default();
                 let mut recorder = Recorder::default();
@@ -182,10 +182,10 @@ fn loop_control_closes_exited_recovery_blocks() {
 fn loop_control_preserves_enclosing_recovery_and_handles_otherwise() {
     for loop_header in [
         "While n is less than 2",
-        "Until n is 2",
+        "Until n equals 2",
         "For each item in list of 1, 2",
     ] {
-        for control in ["Break", "Continue"] {
+        for control in ["Stop loop", "Start next iteration"] {
             for from_recovery in [false, true] {
                 let body = if from_recovery {
                     format!("      Try:\n        Fail with \"inner\"\n      Otherwise:\n        {control}")
@@ -194,7 +194,7 @@ fn loop_control_preserves_enclosing_recovery_and_handles_otherwise() {
                     format!("      For each token in list of 1, 2:\n        {control}\n      Fail with \"inner\"")
                 };
                 let source = format!(
-                    "n equals 0\nTry:\n  {loop_header}:\n    n equals n plus 1\n    Try:\n{body}\n    Otherwise:\n      recovered equals last_error\n  Fail with \"outer\"\nOtherwise:\n  Respond with last_error"
+                    "Set n to 0\nTry:\n  {loop_header}:\n    Set n to n plus 1\n    Try:\n{body}\n    Otherwise:\n      Set recovered to last_error\n  Fail with \"outer\"\nOtherwise:\n  Respond with last_error"
                 );
                 let mut host = Host::default();
                 let mut recorder = Recorder::default();
@@ -212,7 +212,7 @@ fn loop_control_preserves_enclosing_recovery_and_handles_otherwise() {
 
 #[test]
 fn recovery_loop_control_keeps_instruction_and_effect_limits() {
-    let source = "For each item in list of 1:\n  Try:\n    Continue\n  Otherwise:\n    Fail with \"unexpected recovery\"\nRespond with \"done\"";
+    let source = "For each item in list of 1:\n  Try:\n    Start next iteration\n  Otherwise:\n    Fail with \"unexpected recovery\"\nRespond with \"done\"";
     // One-item For each costs 22 instructions, plus TRY_BEGIN and the closing TRY_END.
     for (allow, effects, limit, success) in [
         (true, vec!["respond"], 24, true),
@@ -228,7 +228,7 @@ fn recovery_loop_control_keeps_instruction_and_effect_limits() {
         assert_eq!(recorder.values.last().unwrap()["success"], success);
     }
     for loop_header in ["While true", "Until false"] {
-        let source = format!("{loop_header}:\n  Try:\n    Continue\n  Otherwise:\n    Respond with \"unexpected recovery\"");
+        let source = format!("{loop_header}:\n  Try:\n    Start next iteration\n  Otherwise:\n    Respond with \"unexpected recovery\"");
         let mut host = Host::default();
         let mut recorder = Recorder::default();
         assert_eq!(
@@ -238,7 +238,7 @@ fn recovery_loop_control_keeps_instruction_and_effect_limits() {
         assert!(host.responses.is_empty());
         assert_eq!(recorder.values.last().unwrap()["success"], false);
     }
-    let source = "Permissions:\n  Read files from \"/inbox/\"\nFor each item in list of 1:\n  Try:\n    Read CSV from \"/inbox/data.csv\" as rows\n    Continue\n  Otherwise:\n    Fail with \"unexpected recovery\"\nRespond with \"done\"";
+    let source = "Permissions:\n  Read files from \"/inbox/\"\nFor each item in list of 1:\n  Try:\n    Read CSV from \"/inbox/data.csv\" as rows\n    Start next iteration\n  Otherwise:\n    Fail with \"unexpected recovery\"\nRespond with \"done\"";
     for total in [1, 2] {
         let mut host = Host {
             csv: Some("id\n1".into()),
@@ -266,7 +266,7 @@ fn recovery_loop_control_keeps_instruction_and_effect_limits() {
 fn for_each_continue_advances_first_middle_and_last_items() {
     for skip in [1, 2, 3] {
         let source = format!(
-            "visited equals 0\nkept equals 0\nFor each item in list of 1, 2, 3:\n  visited equals visited plus 1\n  If item is {skip}:\n    Continue\n  kept equals kept plus item\nRespond with record with visited as visited and kept as kept"
+            "Set visited to 0\nSet kept to 0\nFor each item in list of 1, 2, 3:\n  Set visited to visited plus 1\n  If item equals {skip}:\n    Start next iteration\n  Set kept to kept plus item\nRespond with:\n  visited: visited\n  kept: kept"
         );
         let mut host = Host::default();
         let mut recorder = Recorder::default();
@@ -284,7 +284,7 @@ fn for_each_continue_advances_first_middle_and_last_items() {
 #[test]
 fn nested_for_each_continue_and_break_use_nearest_loop() {
     // The outer Continue follows completed inner loops, as in the header-row failure.
-    let source = "pairs equals 0\nkept equals 0\nFor each row in list of 1, 2, 3:\n  For each token in list of 1, 2, 3:\n    If token is 1:\n      Continue\n    If token is 3:\n      Break\n    pairs equals pairs plus 1\n  If row is 1:\n    For each column in list of 1, 2:\n      Continue\n    Continue\n  If row is 3:\n    Break\n  kept equals kept plus row\nRespond with record with pairs as pairs and kept as kept";
+    let source = "Set pairs to 0\nSet kept to 0\nFor each row in list of 1, 2, 3:\n  For each token in list of 1, 2, 3:\n    If token equals 1:\n      Start next iteration\n    If token equals 3:\n      Stop loop\n    Set pairs to pairs plus 1\n  If row equals 1:\n    For each column in list of 1, 2:\n      Start next iteration\n    Start next iteration\n  If row equals 3:\n    Stop loop\n  Set kept to kept plus row\nRespond with:\n  pairs: pairs\n  kept: kept";
     let mut host = Host::default();
     let mut recorder = Recorder::default();
     run(source, true, &["respond"], 500)
@@ -296,10 +296,10 @@ fn nested_for_each_continue_and_break_use_nearest_loop() {
 
 #[test]
 fn while_and_until_continue_recheck_conditions_and_preserve_break() {
-    for condition in ["While n is less than 3", "Until n is 3"] {
-        for stop in ["", "  If n is 2:\n    Break\n"] {
+    for condition in ["While n is less than 3", "Until n equals 3"] {
+        for stop in ["", "  If n equals 2:\n    Stop loop\n"] {
             let source = format!(
-                "n equals 0\nkept equals 0\n{condition}:\n  n equals n plus 1\n  For each token in list of 1, 2:\n    Continue\n{stop}  If n is 1:\n    Continue\n  kept equals kept plus n\nRespond with record with n as n and kept as kept"
+                "Set n to 0\nSet kept to 0\n{condition}:\n  Set n to n plus 1\n  For each token in list of 1, 2:\n    Start next iteration\n{stop}  If n equals 1:\n    Start next iteration\n  Set kept to kept plus n\nRespond with:\n  n: n\n  kept: kept"
             );
             let mut host = Host::default();
             let mut recorder = Recorder::default();
@@ -319,7 +319,7 @@ fn while_and_until_continue_recheck_conditions_and_preserve_break() {
 
 #[test]
 fn for_each_continue_keeps_instruction_and_response_governance() {
-    let source = "For each item in list of 1, 2, 3:\n  Continue\nRespond with \"done\"";
+    let source = "For each item in list of 1, 2, 3:\n  Start next iteration\nRespond with \"done\"";
     // 7 setup + 3 * (6 item selection + 1 Continue + 5 increment/back edge)
     // + 3 final condition + 2 response instructions. No extra VM instructions.
     for (allow, effects, limit, success) in [
@@ -340,7 +340,7 @@ fn for_each_continue_keeps_instruction_and_response_governance() {
         }
         assert_eq!(recorder.values.last().unwrap()["success"], success);
     }
-    for source in ["While true:\n  Continue", "Until false:\n  Continue"] {
+    for source in ["While true:\n  Start next iteration", "Until false:\n  Start next iteration"] {
         let mut host = Host::default();
         let mut recorder = Recorder::default();
         assert_eq!(
@@ -354,8 +354,8 @@ fn for_each_continue_keeps_instruction_and_response_governance() {
 #[test]
 fn only_approved_responses_leave_private_vm_and_no_debug_events_escape() {
     for source in [
-        "Ask \"Secret?\" as secret\nx equals secret",
-        "Ask \"Secret?\" as secret\nRespond with \"Public response\"",
+        "Get secret from the caller with prompt \"Secret?\"\nSet x to secret",
+        "Get secret from the caller with prompt \"Secret?\"\nRespond with \"Public response\"",
     ] {
         // Arrange: private input remains in the VM context.
         let mut host = Host::default();
@@ -438,7 +438,7 @@ fn errors_and_checkpoint_contents_are_withheld() {
     let mut host = Host::default();
     let mut recorder = Recorder::default();
     let result = run(
-        "Ask \"Secret?\" as secret\nCheckpoint \"SYNTHETIC_PRIVATE_DATA\" saving context as state",
+        "Get secret from the caller with prompt \"Secret?\"\nPause for \"SYNTHETIC_PRIVATE_DATA\" saving context as state",
         true,
         &[],
         1000,
@@ -461,16 +461,16 @@ fn errors_and_checkpoint_contents_are_withheld() {
 fn bounded_execution_and_initialization_fail_closed() {
     let mut host = Host::default();
     let mut recorder = Recorder::default();
-    let error = run("While true:\n  x equals 1", true, &[], 20)
+    let error = run("While true:\n  Set x to 1", true, &[], 20)
         .run(&mut host, &mut recorder)
         .unwrap_err();
     assert_eq!(error, RunError::Execution);
     assert_eq!(recorder.values.last().unwrap()["success"], false);
-    let policy = EffectPolicy::new(compile("Rule:\n  id: test.runner\n  version: 1.0.0\nRespond with record with true as allow and \"ok\" as reason")).unwrap();
+    let policy = EffectPolicy::new(compile("Rule:\n  id: test.runner\n  version: 1.0.0\nRespond with:\n  allow: true\n  reason: \"ok\"")).unwrap();
     for limit in [0, 10_000_001] {
         assert!(matches!(
             GovernedRun::new(
-                compile("x equals 1"),
+                compile("Set x to 1"),
                 json!({}),
                 policy.clone(),
                 limit,
@@ -513,7 +513,7 @@ fn raw_evidence_requires_explicit_trusted_opt_in() {
 
 #[test]
 fn caught_recorder_failure_still_blocks_later_effects_and_completion() {
-    let source = "Try:\n  Respond with \"first\"\nOtherwise:\n  x equals 1\nTry:\n  Respond with \"second\"\nOtherwise:\n  x equals 2";
+    let source = "Try:\n  Respond with \"first\"\nOtherwise:\n  Set x to 1\nTry:\n  Respond with \"second\"\nOtherwise:\n  Set x to 2";
     for fail in [0, 1] {
         let mut host = Host::default();
         let mut recorder = Recorder {

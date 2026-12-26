@@ -57,7 +57,7 @@ integration for Claude Desktop, Claude Code, or Cursor.
 ### Snippets
 
 18 code snippets for common patterns: If/Otherwise, For each, While,
-Try/Otherwise, Class, Method, Require, Expect, Load, Import, and more.
+Try/Otherwise, Class, Method, Require, Record whether, Load, Import, and more.
 
 ## Requirements
 

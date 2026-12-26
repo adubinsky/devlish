@@ -1,5 +1,5 @@
 /**
- * Fixture management for bundled .txt files used by Load statements.
+ * Fixture management for bundled text and JSON files used by Read statements.
  * Fixtures are embedded in the course manifest at build time.
  */
 

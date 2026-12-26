@@ -23,11 +23,11 @@ Create a small Devlish file:
 
 ```bash
 cat > hello.dvl << 'EOF'
-# Ask reads a value from input and saves it as user_name.
-Ask "What is your name?" as user name
+# Save the answer as user_name.
+Get user name from the caller with prompt "What is your name?"
 
-# Print emits the saved value.
-Print user_name
+# Show emits the saved value.
+Show user_name
 EOF
 ```
 
@@ -79,11 +79,13 @@ EOF
 
 cat > review.dvl << 'EOF'
 Read CSV from "invoices.csv" as invoices
-invoice_shape equals record with "text" as name and "text" as amount
+Create a record named invoice_shape:
+  name: "text"
+  amount: "text"
 For each invoice in invoices:
   Require invoice has fields name, amount
   Require invoice matches shape invoice_shape
-first_amount equals amount of first of invoices
+Set first_amount to amount of first of invoices
 Export invoices to "review.csv" as CSV
 Overwrite "review started\n" to file "review.log"
 Append "review complete\n" to file "review.log"
@@ -120,33 +122,35 @@ bin/devlish hello.dvl --input '{"user_name": "World"}'
 
 ```text
 # Lists and records
-invoice equals record with 1200 as amount and "pending" as status
-statuses equals list of "approved", "pending", and "rejected"
+Create a record named invoice:
+  amount: 1200
+  status: "pending"
+Set statuses to list of "approved", "pending", and "rejected"
 Set amount of invoice to 1300
-approved_statuses equals reject statuses where item is "pending"
-status_count equals reduce approved_statuses starting at 0 with total and item to total plus 1
+Set approved_statuses to reject statuses where item equals "pending"
+Set status_count to reduce approved_statuses starting at 0 with total and item to total plus 1
 
 # Validation and text/date helpers
 status_count must be at least 1
-slug equals slugify "Invoice Review"
-due_date equals add 7 days to "2026-06-30"
+Set slug to slugify "Invoice Review"
+Set due_date to the date 7 days after "2026-06-30"
 
 # Loops
 For each status in statuses:
-  Print status
+  Show status
 
 # Assertions for test runs
-amount equals amount of invoice
-Expect amount equals 1200 as "amount-is-read"
+Set amount to amount of invoice
+Record whether amount equals 1300 as "amount-is-read"
 
 # Recovery
 Try:
   Require amount is greater than 2000 otherwise fail with "too small"
 Otherwise:
-  Print "used fallback"
+  Show "used fallback"
 
 # Human checkpoint for LLM-assisted workflows
-Checkpoint "Review extracted fields before export"
+Pause for "Review extracted fields before export"
 
 # Filesystem operations
 Create directory "/tmp/devlish-demo"
@@ -191,4 +195,4 @@ that require HTTP or filesystem access are rejected at load time. See
 
 1. Work through [docs/course/README.md](/Users/admin/code/devlish/docs/course/README.md).
 2. Keep [docs/LANGUAGE_REFERENCE.md](/Users/admin/code/devlish/docs/LANGUAGE_REFERENCE.md) nearby for syntax.
-3. Use [docs/TESTING_REFERENCE.md](/Users/admin/code/devlish/docs/TESTING_REFERENCE.md) when adding `Expect` checks.
+3. Use [docs/TESTING_REFERENCE.md](/Users/admin/code/devlish/docs/TESTING_REFERENCE.md) when adding `Record whether` checks.

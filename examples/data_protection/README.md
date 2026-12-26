@@ -65,7 +65,7 @@ They check that synthetic sensitive values do not appear in decision logs.
 ## What these examples establish
 
 The rules constrain the implemented host-effect boundary. They are not a
-complete DLP system. In particular, `Print`, diagnostic output, program errors,
+complete DLP system. In particular, `Show`, diagnostic output, program errors,
 and unguarded entry points remain outside this interception boundary. Production
 sensitive-data sessions must close those channels before handling live NPPI or
 company secrets. Restrict log access: even hashes of low-entropy private values

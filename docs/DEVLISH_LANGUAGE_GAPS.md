@@ -37,14 +37,18 @@ Doc truth policy:
 - behavior proven by the parser, runtimes, emitters, tests, and course examples
   takes precedence over stale milestone wording
 
+## Procedure support
+
+The compiler supports named matches, indented records, direct arithmetic, policy decisions and skill declarations. The manual lists the inputs and results that the author declares. It does not infer them from file contents or prove that a workflow produces them.
+
 ## Summary
 
 Devlish now has most of the beginner core in place.
 
 That includes:
 - readable step-by-step workflows
-- direct output with `Print` and `Show`
-- first-pass interactive input with `Ask`, `Ask multiline`, and `Read input`
+- direct output with `Show`
+- first-pass interactive input with `Get name from the caller`, `Get multiline name from the caller`, and `Read input`
 - first-pass file output with `Write`, `Overwrite`, `Append`, and `Export`
 - JSON/CSV file reads and CSV export
 - comparisons and branching
@@ -52,7 +56,7 @@ That includes:
 - first-pass recovery with `Try:` / `Otherwise:`
 - list and record basics
 - nested record updates and schema-like record shape checks
-- loop basics with `For each`, `While`, `Until`, `Break`, and `Continue`
+- loop basics with `For each`, `While`, `Until`, `Stop loop`, and `Start next iteration`
 - class-style methods and helpers
 - Ruby and JavaScript compilation
 - `trace`, `test`, and `package`
@@ -169,16 +173,15 @@ Suggested priority:
 Current strength:
 - document input works well
 - route and service output are observable
-- direct `Print` and `Show` exist for visible beginner feedback
-- `Ask "prompt" as name` records prompt-style input
-- `Ask multiline "prompt" as name` records multi-line prompt-style input
+- `Show` exists for visible beginner feedback
+- `Get name from the caller with prompt "prompt"` records prompt-style input
+- `Get multiline name from the caller with prompt "prompt"` records multi-line prompt-style input
 - `Read input as name` and `Read stdin as name` read one line
 - `Read multiline input as name` and `Read multiline stdin as name` read
   multi-line text from the input context
 - `Read JSON from ...` and `Read CSV from ...` load structured files through
   the host file reader
-- `Write value to "path"` writes text output
-- `Overwrite value to "path"` makes overwrite behavior explicit
+- `Overwrite value to file "path"` makes overwrite behavior explicit
 - `Append value to file "path"` appends text output
 - `Export value to "path"` writes text output and serializes records/lists as
   pretty JSON
@@ -253,7 +256,7 @@ Why this matters:
 ## 5. Standard Library Breadth Still Needs Work
 
 Current strength:
-- list helpers: `count`, `first`, `last`, `item`, `slice`, `Append`, `Pop`
+- list helpers: `count`, `first`, `last`, `item`, `slice`, `Append`, `Remove last item from`
 - collection query helpers: `find`, `filter`, `reject`, `any`, `all`
 - collection organization helpers: `sort`, `group by`, `index by`,
   `partition`, `take`, `drop`, `zip`, `chunk`
@@ -365,8 +368,8 @@ These areas are implemented and can be taught directly in the current course:
 - records
 - field access
 - `keys`, `values`, and `entries`
-- list access and mutation with `item`, `slice`, `Append`, and `Pop`
-- `For each`, `While`, `Until`, `Break`, and `Continue`
+- list access and mutation with `item`, `slice`, `Append`, and `Remove last item from`
+- `For each`, `While`, `Until`, `Stop loop`, and `Start next iteration`
 - text cleanup with `trim`, `uppercase`, `lowercase`, `replace`,
   `normalize whitespace`, `slugify`, `title case`, and `sentence case`
 - numeric cleanup with `absolute value of` and `round`

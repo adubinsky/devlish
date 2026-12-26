@@ -1,6 +1,6 @@
 Permissions:
   Call language models
-  Clock
+  Current time
 
 # Outbound LLM harness example: classify a short note.
 # Run with:
@@ -9,11 +9,14 @@ Permissions:
 #   devlish harness run examples/outbound_classify/classify.dvl --provider openai
 #   # or: ./scripts/llm_serve_harness.sh
 
-Get the current time as started_at
+Read the current unix time as started_at
 
-note equals "Customer asked for a refund on last month's invoice."
-prompt equals "Classify this support note as one of: billing, product, or other. Reply with JSON {\"category\":\"...\",\"rationale\":\"...\"}. Note: Customer asked for a refund on last month's invoice."
+Set note to "Customer asked for a refund on last month's invoice."
+Set prompt to "Classify this support note as one of: billing, product, or other. Reply with JSON {\"category\":\"...\",\"rationale\":\"...\"}. Note: Customer asked for a refund on last month's invoice."
 
-Ask the model with prompt expecting json as classification
+Send prompt to the model expecting JSON and save as classification
 
-Respond with record with classification as classification and started_at as started_at and note as note
+Respond with:
+  classification: classification
+  started_at: started_at
+  note: note

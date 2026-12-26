@@ -388,8 +388,8 @@ impl Vm {
                     map_from_pairs(vec![("symbol", json!(symbol)), ("value", value)]),
                 );
             }
-            "ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "IDIV" | "POW" | "AND" | "OR" | "BAND"
-            | "BOR" | "BXOR" | "SHL" | "SHR" => {
+            "ADD" | "NUMERIC_ADD" | "SUB" | "MUL" | "DIV" | "MOD" | "IDIV" | "POW" | "AND"
+            | "OR" | "BAND" | "BOR" | "BXOR" | "SHL" | "SHR" => {
                 self.execute_binary(instruction, op)?;
             }
             "EQ" | "NEQ" | "GT" | "GTE" | "LT" | "LTE" => {
@@ -501,7 +501,10 @@ impl Vm {
             "LIST_CONTAINS" => {
                 let list = self.register_value(&string_field(instruction, "list")?)?;
                 let value = self.register_value(&string_field(instruction, "value")?)?;
-                let found = list.as_array().map(|a| a.contains(&value)).unwrap_or(false);
+                let found = list
+                    .as_array()
+                    .map(|a| a.iter().any(|x| compare_values("EQ", x, &value)))
+                    .unwrap_or(false);
                 self.registers
                     .insert(string_field(instruction, "dest")?, Value::Bool(found));
             }
@@ -514,6 +517,10 @@ impl Vm {
                     .or_insert_with(|| Value::Array(Vec::new()));
                 if let Value::Array(items) = list {
                     items.push(value);
+                } else {
+                    return Err(self.error(format!(
+                        "Append requires a list target. Use Increase for a numeric total: {target}"
+                    )));
                 }
                 let current = self.context.get(&target).cloned().unwrap_or(Value::Null);
                 self.results.insert(target, current);
@@ -602,10 +609,7 @@ impl Vm {
             "STR_CONTAINS" => {
                 let left = self.register_value(&string_field(instruction, "left")?)?;
                 let right = self.register_value(&string_field(instruction, "right")?)?;
-                let result = left
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains(right.as_str().unwrap_or_default());
+                let result = contains_value(&left, &right);
                 self.registers
                     .insert(string_field(instruction, "dest")?, Value::Bool(result));
             }
@@ -1259,6 +1263,12 @@ impl Vm {
         let right = self.register_value(&string_field(instruction, "right")?)?;
         let value = match op {
             "BAND" | "BOR" | "BXOR" | "SHL" | "SHR" => bitwise_binary(op, &left, &right)?,
+            "NUMERIC_ADD" => {
+                let (Some(a), Some(b)) = (as_numeric(&left), as_numeric(&right)) else {
+                    return Err(self.error("Add requires two numbers".to_string()));
+                };
+                numeric_binary("ADD", a, b)?
+            }
             "ADD" => {
                 // Two bytes values join. A bytes value mixed with a number is
                 // an error; mixed with text, it renders as hex below.
@@ -1327,38 +1337,7 @@ impl Vm {
     ) -> Result<(), VmError> {
         let left = self.register_value(&string_field(instruction, "left")?)?;
         let right = self.register_value(&string_field(instruction, "right")?)?;
-        // Tagged numerics (decimal/fraction) compare by quantity, so
-        // decimal "5" equals the integer 5. Plain values keep their existing
-        // semantics (EQ/NEQ structural, ordering via f64).
-        let tagged = tagged_numeric_kind(&left).is_some() || tagged_numeric_kind(&right).is_some();
-        let ordering = match (as_numeric(&left), as_numeric(&right)) {
-            (Some(l), Some(r)) => Some(numeric_compare(l, r)),
-            _ => None,
-        };
-        let value = match op {
-            "EQ" => match ordering {
-                Some(ordering) if tagged => ordering == std::cmp::Ordering::Equal,
-                _ => left == right,
-            },
-            "NEQ" => match ordering {
-                Some(ordering) if tagged => ordering != std::cmp::Ordering::Equal,
-                _ => left != right,
-            },
-            "GT" | "GTE" | "LT" | "LTE" => {
-                let ordering = ordering.unwrap_or_else(|| {
-                    number_as_f64(&left)
-                        .partial_cmp(&number_as_f64(&right))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                match op {
-                    "GT" => ordering == std::cmp::Ordering::Greater,
-                    "GTE" => ordering != std::cmp::Ordering::Less,
-                    "LT" => ordering == std::cmp::Ordering::Less,
-                    _ => ordering != std::cmp::Ordering::Greater,
-                }
-            }
-            _ => unreachable!(),
-        };
+        let value = compare_values(op, &left, &right);
         self.registers
             .insert(string_field(instruction, "dest")?, Value::Bool(value));
         Ok(())
@@ -2409,7 +2388,10 @@ fn format_text(args: &[Value]) -> Result<String, VmError> {
     let values = &args[1..];
     let record = match values {
         [Value::Object(fields)]
-            if !is_bytes(&values[0]) && !is_error(&values[0]) && !is_schedule(&values[0]) =>
+            if tagged_numeric_kind(&values[0]).is_none()
+                && !is_bytes(&values[0])
+                && !is_error(&values[0])
+                && !is_schedule(&values[0]) =>
         {
             Some(fields)
         }
@@ -3272,11 +3254,8 @@ fn evaluate_assertion(
     expected: Value,
 ) -> Result<Value, VmError> {
     let passed = match operator {
-        "equals" => actual_value(&actual) == actual_value(&expected),
-        "contains" => actual_value(&actual)
-            .as_str()
-            .unwrap_or_default()
-            .contains(actual_value(&expected).as_str().unwrap_or_default()),
+        "equals" => compare_values("EQ", &actual, &expected),
+        "contains" => contains_value(&actual, &expected),
         "present" => present_cell(&actual),
         "not_spreadsheet_error" => !spreadsheet_error(&actual),
         _ => {
@@ -3297,13 +3276,41 @@ fn evaluate_assertion(
     }))
 }
 
+fn compare_values(op: &str, left: &Value, right: &Value) -> bool {
+    let left = cell_value(left);
+    let right = cell_value(right);
+    let numeric = match (as_numeric(left), as_numeric(right)) {
+        (Some(a), Some(b)) => Some(numeric_compare(a, b)),
+        _ => None,
+    };
+    let equal = if tagged_numeric_kind(left).is_some() || tagged_numeric_kind(right).is_some() {
+        numeric.map(|n| n.is_eq()).unwrap_or(left == right)
+    } else {
+        left == right
+    };
+    match op {
+        "EQ" => equal,
+        "NEQ" => !equal,
+        _ => {
+            let order = numeric;
+            match (op, order) {
+                ("GT", Some(o)) => o.is_gt(),
+                ("GTE", Some(o)) => o.is_ge(),
+                ("LT", Some(o)) => o.is_lt(),
+                ("LTE", Some(o)) => o.is_le(),
+                _ => false,
+            }
+        }
+    }
+}
+
 fn validate_value(actual: &Value, rule: &str, expected: &Value) -> bool {
     match rule {
-        "minimum" => number_as_f64(actual) >= number_as_f64(expected),
-        "maximum" => number_as_f64(actual) <= number_as_f64(expected),
-        "equals" => actual_value(actual) == actual_value(expected),
+        "minimum" => compare_values("GTE", actual, expected),
+        "maximum" => compare_values("LTE", actual, expected),
+        "equals" => compare_values("EQ", actual, expected),
         "contains" => contains_value(actual, expected),
-        "matches" => wildcard_match(&value_as_str(actual), &value_as_str(expected)),
+        "matches" => matches_wildcard(actual, expected),
         "present" => present_cell(actual),
         "missing" => !present_cell(actual),
         "one_of" => as_array(expected).contains(actual),
@@ -3337,10 +3344,17 @@ fn validation_message(
 }
 
 fn contains_value(actual: &Value, expected: &Value) -> bool {
-    if let Some(items) = actual.as_array() {
-        return items.contains(expected);
+    match (cell_value(actual).as_str(), cell_value(expected).as_str()) {
+        (Some(text), Some(needle)) => text.contains(needle),
+        _ => false,
     }
-    value_as_str(actual).contains(&value_as_str(expected))
+}
+
+fn matches_wildcard(actual: &Value, expected: &Value) -> bool {
+    match (cell_value(actual).as_str(), cell_value(expected).as_str()) {
+        (Some(text), Some(pattern)) => wildcard_match(text, pattern),
+        _ => false,
+    }
 }
 
 fn wildcard_match(actual: &str, pattern: &str) -> bool {
@@ -3407,18 +3421,25 @@ fn typed_value(value: &Value) -> Value {
     })
 }
 
+// Only tagged worksheet cells expose their contents as the comparison value.
+// An ordinary record may have an unrelated field named value.
+fn cell_value(value: &Value) -> &Value {
+    // The worksheet adapter supplies both keys, even for a missing cell.
+    if value.get("formatted").is_none() || value.get("value").is_none() {
+        return value;
+    }
+    match value.get("kind").and_then(Value::as_str) {
+        Some("missing" | "blank") => &Value::Null,
+        Some("string" | "number" | "boolean" | "date" | "formula" | "error")
+            if value.get("value").is_some() =>
+        {
+            &value["value"]
+        }
+        _ => value,
+    }
+}
 fn present_cell(value: &Value) -> bool {
-    if value.is_null() {
-        return false;
-    }
-    if let Some(kind) = value
-        .as_object()
-        .and_then(|object| object.get("kind"))
-        .and_then(Value::as_str)
-    {
-        return kind != "missing" && kind != "blank";
-    }
-    value.as_str() != Some("")
+    !cell_value(value).is_null()
 }
 
 fn spreadsheet_error(value: &Value) -> bool {
@@ -3753,16 +3774,27 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
                 _ => Value::Null,
             }
         }
-        "length" => {
-            let v = &args[0];
-            if let Some(arr) = v.as_array() {
-                json!(arr.len())
-            } else if let Some(bytes) = byte_contents(v) {
+        "is_missing" => json!(!present_cell(&args[0])),
+        "is_empty" => json!(match cell_value(&args[0]) {
+            Value::String(t) => t.is_empty(),
+            Value::Array(items) => items.is_empty(),
+            v if is_bytes(v) => byte_contents(v).is_some_and(|b| b.is_empty()),
+            Value::Object(fields) => fields.is_empty(),
+            _ => false,
+        }),
+        "is_blank" => json!(cell_value(&args[0])
+            .as_str()
+            .is_some_and(|s| s.trim().is_empty())),
+        "wildcard_test" => json!(matches_wildcard(&args[0], &args[1])),
+        "byte_length" => {
+            if let Some(text) = args[0].as_str() {
+                json!(text.len())
+            } else if let Some(bytes) = byte_contents(&args[0]) {
                 json!(bytes.len())
-            } else if let Some(s) = v.as_str() {
-                json!(s.len())
             } else {
-                json!(v.to_string().len())
+                return Err(numeric_error(
+                    "Byte length requires text or bytes. Use count of for a list".into(),
+                ));
             }
         }
         "round" => match as_numeric(&args[0]) {
@@ -3797,6 +3829,14 @@ fn execute_builtin(name: &str, args: &[Value]) -> Result<Value, VmError> {
         "schedule_steps" => schedule_steps(&args[0])?,
         "next_step" => next_step(&args[0], &args[1])?,
         // Bytes codecs (DEVL-135).
+        "join_bytes" => {
+            let mut left = byte_contents(&args[0])
+                .ok_or_else(|| numeric_error("Join bytes needs two byte values".into()))?;
+            let right = byte_contents(&args[1])
+                .ok_or_else(|| numeric_error("Join bytes needs two byte values".into()))?;
+            left.extend(right);
+            bytes_from_slice(&left).map_err(numeric_error)?
+        }
         "bytes_from_text" => bytes_from_text(args[0].as_str().ok_or_else(|| VmError {
             message: "bytes of needs text".to_string(),
             events: Vec::new(),
@@ -4087,12 +4127,12 @@ fn field_value(item: &Value, field: &str) -> Value {
 fn predicate_matches(item: &Value, field: &str, operator: &str, expected: &Value) -> bool {
     let actual = field_value(item, field);
     match operator {
-        "eq" => actual == *expected,
-        "neq" => actual != *expected,
-        "gt" => number_as_f64(&actual) > number_as_f64(expected),
-        "gte" => number_as_f64(&actual) >= number_as_f64(expected),
-        "lt" => number_as_f64(&actual) < number_as_f64(expected),
-        "lte" => number_as_f64(&actual) <= number_as_f64(expected),
+        "eq" => compare_values("EQ", &actual, expected),
+        "neq" => compare_values("NEQ", &actual, expected),
+        "gt" => compare_values("GT", &actual, expected),
+        "gte" => compare_values("GTE", &actual, expected),
+        "lt" => compare_values("LT", &actual, expected),
+        "lte" => compare_values("LTE", &actual, expected),
         "contains" => contains_value(&actual, expected),
         _ => false,
     }

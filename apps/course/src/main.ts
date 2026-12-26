@@ -15,7 +15,7 @@ import "./styles.css";
 
 let course: Course;
 let devlish: {
-  compileAndRun: (source: string, input?: Record<string, unknown>, host?: unknown) => unknown;
+  compileAndRun: (source: string, input?: Record<string, unknown>) => unknown;
 } | null = null;
 
 async function initWasm(): Promise<void> {
@@ -23,17 +23,18 @@ async function initWasm(): Promise<void> {
   // them from a well-known path. If they are not available, the Run buttons
   // will show a message.
   try {
+    const assets = new URL("./wasm/", document.baseURI);
     const { loadDevlishFull } = await import(
-      /* @vite-ignore */ "/wasm/compiler.mjs"
+      /* @vite-ignore */ new URL("compiler.mjs", assets).href
     );
     devlish = await loadDevlishFull({
-      compilerWasmUrl: "/wasm/devlish_compiler.wasm",
-      runnerWasmUrl: "/wasm/devlish_runner.wasm",
+      host: createBrowserHost(),
+      compilerWasmUrl: new URL("devlish_compiler.wasm", assets).href,
+      runnerWasmUrl: new URL("devlish_runner.wasm", assets).href,
     });
     window.compileAndRun = (source: string, input?: Record<string, unknown>) => {
       if (!devlish) throw new Error("WASM not loaded");
-      const host = createBrowserHost();
-      return devlish.compileAndRun(source, input || {}, host);
+      return devlish.compileAndRun(source, input || {});
     };
   } catch {
     console.warn(
@@ -41,7 +42,7 @@ async function initWasm(): Promise<void> {
     );
   }
 
-  // Pre-warm the fixture map so it is ready when Load statements execute
+  // Pre-warm the fixture map so it is ready when Read statements execute
   getAllFixtures();
 }
 

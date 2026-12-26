@@ -19,7 +19,7 @@ over HTTP — no Devlish embedding required.
 Auth is optional. If `DEVLISH_SERVE_TOKEN` is set, every route except
 `/v1/health` requires `Authorization: Bearer <token>`.
 
-Outbound LLM calls (`Ask the model` in source) use the server process
+Outbound LLM calls (`Send prompt to the model` in source) use the server process
 environment for credentials (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
 `ANTHROPIC_API_KEY`, or Ollama locally). Prefer OpenAI or OpenRouter when
 Anthropic is unavailable.
@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:7420/v1/health
 ```bash
 curl -s -X POST http://127.0.0.1:7420/v1/compile \
   -H 'Content-Type: application/json' \
-  -d '{"source":"Print \"hi\"\n"}'
+  -d '{"source":"Show \"hi\"\n"}'
 ```
 
 Returns the bytecode package JSON on success, or `{ "error", "diagnostics" }`
@@ -86,7 +86,7 @@ curl -s -X POST http://127.0.0.1:7420/v1/run \
   -H 'Content-Type: application/json' \
   -d @- <<'EOF'
 {
-  "source": "Permissions:\n  Call language models\n  Clock\n\nGet the current time as started_at\nnote equals \"Customer asked for a refund.\"\nprompt equals \"Classify as billing, product, or other. Reply JSON {\\\"category\\\":\\\"...\\\"}. Note: Customer asked for a refund.\"\nAsk the model with prompt expecting json as classification\nRespond with record with classification as classification and started_at as started_at\n",
+  "source": "Permissions:\n  Call language models\n  Current time\n\nRead the current unix time as started_at\nSet note to \"Customer asked for a refund.\"\nSet prompt to \"Classify as billing, product, or other. Reply JSON {\\\"category\\\":\\\"...\\\"}. Note: Customer asked for a refund.\"\nSend prompt to the model with prompt expecting json as classification\nRespond with record with classification as classification and started_at as started_at\n",
   "provider": "openai",
   "model": "gpt-4o-mini",
   "input": {}
@@ -122,7 +122,7 @@ curl -s -X POST http://127.0.0.1:7420/v1/run \
 ```bash
 curl -s -X POST http://127.0.0.1:7420/v1/lint \
   -H 'Content-Type: application/json' \
-  -d '{"source":"Print \"hi\"\n"}'
+  -d '{"source":"Show \"hi\"\n"}'
 ```
 
 `/v1/validate` is an alias of `/v1/lint`.

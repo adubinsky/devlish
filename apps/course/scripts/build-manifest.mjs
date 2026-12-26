@@ -76,7 +76,7 @@ async function buildChapter(dirPath, dirName) {
   const examplesDir = join(dirPath, "examples");
   const exampleFiles = await readdir(examplesDir).catch(() => []);
   const dvlFiles = exampleFiles.filter((f) => f.endsWith(".dvl")).sort();
-  const txtFiles = exampleFiles.filter((f) => f.endsWith(".txt")).sort();
+  const fixtureFiles = exampleFiles.filter((f) => /\.(txt|json)$/.test(f)).sort();
 
   // Read all .dvl sources
   const examples = [];
@@ -85,9 +85,9 @@ async function buildChapter(dirPath, dirName) {
     examples.push({ filename: f, source });
   }
 
-  // Read all .txt fixtures
+  // Read text and JSON fixtures
   const fixtures = [];
-  for (const f of txtFiles) {
+  for (const f of fixtureFiles) {
     const content = await readFile(join(examplesDir, f), "utf8");
     fixtures.push({ filename: f, content });
   }
@@ -194,10 +194,10 @@ function extractExercises(markdown, lessonId, examples) {
       const example = examples[Math.min(exerciseIdx - 1, examples.length - 1)];
       if (example) {
         starterCode = example.source;
-        // Derive expected outputs from Print statements
-        const prints = extractPrintValues(example.source);
-        if (prints.length > 0) {
-          expected.outputs = prints;
+        // Derive expected outputs from Show statements
+        const outputs = extractShowValues(example.source);
+        if (outputs.length > 0) {
+          expected.outputs = outputs;
         }
       }
     }
@@ -216,21 +216,21 @@ function extractExercises(markdown, lessonId, examples) {
 }
 
 /**
- * Extract expected print output values from Devlish source code.
- * Looks for Print statements with literal string/number arguments.
+ * Extract expected output values from Devlish source code.
+ * Looks for Show statements with literal string/number arguments.
  */
-function extractPrintValues(source) {
+function extractShowValues(source) {
   const outputs = [];
   const lines = source.split("\n");
   for (const line of lines) {
     const trimmed = line.trim();
-    // Match: Print "literal"
-    const strMatch = trimmed.match(/^\s*Print\s+"([^"]+)"/);
+    // Match: Show "literal"
+    const strMatch = trimmed.match(/^\s*Show\s+"([^"]+)"/);
     if (strMatch) {
       outputs.push(strMatch[1]);
       continue;
     }
-    // Match: Print variableName (we cannot know the value without running)
+    // Match: Show variableName (we cannot know the value without running)
     // Skip these since we cannot predict the output statically
   }
   return outputs;

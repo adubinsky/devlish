@@ -1,5 +1,5 @@
 Permissions:
-  Clock
+  Current time
 
-Get the current time as timestamp
+Read the current unix time as timestamp
 Respond with timestamp

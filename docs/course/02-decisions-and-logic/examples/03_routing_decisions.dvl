@@ -1,12 +1,16 @@
 # Lesson 2.3 example: route work after a decision
 
-# Load real text input, then extract the one value that controls routing.
-Load docs/course/02-decisions-and-logic/examples/03_review_route_packet.txt as Document
+# Read the status that determines the queue.
+Read JSON from "docs/course/02-decisions-and-logic/examples/03_review_route_packet.json" as Document
 
-Find review status and save as review_status
+Set review_status to review status of document
 
 # Approved work goes straight through; all other statuses go to manual review.
-If review_status is "approved"
-  Route invoice to approved_queue
+If review status equals "approved"
+  Respond with:
+    queue: "approved_queue"
+    value: document
 Otherwise
-  Route invoice to manual_review_queue
+  Respond with:
+    queue: "manual_review_queue"
+    value: document

@@ -3,7 +3,7 @@
   "format_version": 0,
   "compiler_version": "0.1.0",
   "source_path": "examples/xlsx_expected_cells/workflow.dvl",
-  "source_hash": "a267d71bd22cd0a8ddf330d866cf7ef4b8ba66289d11fdc7c1b19ae8518d6def",
+  "source_hash": "edbd2578eb727c0184041ff201304c41d40e5011b1b41a9dd98d6b96be3def11",
   "constant_pool": [
     "Solar Site Alpha",
     250000
@@ -93,52 +93,52 @@
     {
       "address": 0,
       "line": 1,
-      "source_text": "Read XLSX cell \"Summary!B2\" as site name"
+      "source_text": "Read cell \"B2\" from worksheet \"Summary\" as site name"
     },
     {
       "address": 1,
       "line": 2,
-      "source_text": "Expect site_name equals \"Solar Site Alpha\" as \"site-name\""
+      "source_text": "Record whether site name equals \"Solar Site Alpha\" as \"site-name\""
     },
     {
       "address": 2,
       "line": 2,
-      "source_text": "Expect site_name equals \"Solar Site Alpha\" as \"site-name\""
+      "source_text": "Record whether site name equals \"Solar Site Alpha\" as \"site-name\""
     },
     {
       "address": 3,
       "line": 4,
-      "source_text": "Read XLSX cell \"Summary!B4\" as credit value"
+      "source_text": "Read cell \"B4\" from worksheet \"Summary\" as credit value"
     },
     {
       "address": 4,
       "line": 5,
-      "source_text": "Expect credit_value equals 250000 as \"credit-value\""
+      "source_text": "Record whether credit value equals 250000 as \"credit-value\""
     },
     {
       "address": 5,
       "line": 5,
-      "source_text": "Expect credit_value equals 250000 as \"credit-value\""
+      "source_text": "Record whether credit value equals 250000 as \"credit-value\""
     },
     {
       "address": 6,
       "line": 7,
-      "source_text": "Read XLSX cell \"Inputs!C8\" as domestic content value"
+      "source_text": "Read cell \"C8\" from worksheet \"Inputs\" as domestic content value"
     },
     {
       "address": 7,
       "line": 8,
-      "source_text": "Expect domestic_content_value is present as \"domestic-content-present\""
+      "source_text": "Record whether domestic content value is present as \"domestic-content-present\""
     },
     {
       "address": 8,
       "line": 10,
-      "source_text": "Read XLSX cell \"Inputs!C9\" as error check"
+      "source_text": "Read cell \"C9\" from worksheet \"Inputs\" as error check"
     },
     {
       "address": 9,
       "line": 11,
-      "source_text": "Expect error_check is not spreadsheet error as \"no-error-value\""
+      "source_text": "Record whether error check is not spreadsheet error as \"no-error-value\""
     },
     {
       "address": 10,
@@ -158,7 +158,7 @@
     {
       "kind": "xlsx_read_cell",
       "line": 1,
-      "source_text": "Read XLSX cell \"Summary!B2\" as site name",
+      "source_text": "Read cell \"B2\" from worksheet \"Summary\" as site name",
       "target": "site_name",
       "sheet": "Summary",
       "cell": "B2"
@@ -166,7 +166,7 @@
     {
       "kind": "assertion",
       "line": 2,
-      "source_text": "Expect site_name equals \"Solar Site Alpha\" as \"site-name\"",
+      "source_text": "Record whether site name equals \"Solar Site Alpha\" as \"site-name\"",
       "assertion_id": "site-name",
       "target": "site_name",
       "operator": "equals"
@@ -174,7 +174,7 @@
     {
       "kind": "xlsx_read_cell",
       "line": 4,
-      "source_text": "Read XLSX cell \"Summary!B4\" as credit value",
+      "source_text": "Read cell \"B4\" from worksheet \"Summary\" as credit value",
       "target": "credit_value",
       "sheet": "Summary",
       "cell": "B4"
@@ -182,7 +182,7 @@
     {
       "kind": "assertion",
       "line": 5,
-      "source_text": "Expect credit_value equals 250000 as \"credit-value\"",
+      "source_text": "Record whether credit value equals 250000 as \"credit-value\"",
       "assertion_id": "credit-value",
       "target": "credit_value",
       "operator": "equals"
@@ -190,7 +190,7 @@
     {
       "kind": "xlsx_read_cell",
       "line": 7,
-      "source_text": "Read XLSX cell \"Inputs!C8\" as domestic content value",
+      "source_text": "Read cell \"C8\" from worksheet \"Inputs\" as domestic content value",
       "target": "domestic_content_value",
       "sheet": "Inputs",
       "cell": "C8"
@@ -198,7 +198,7 @@
     {
       "kind": "assertion",
       "line": 8,
-      "source_text": "Expect domestic_content_value is present as \"domestic-content-present\"",
+      "source_text": "Record whether domestic content value is present as \"domestic-content-present\"",
       "assertion_id": "domestic-content-present",
       "target": "domestic_content_value",
       "operator": "present"
@@ -206,7 +206,7 @@
     {
       "kind": "xlsx_read_cell",
       "line": 10,
-      "source_text": "Read XLSX cell \"Inputs!C9\" as error check",
+      "source_text": "Read cell \"C9\" from worksheet \"Inputs\" as error check",
       "target": "error_check",
       "sheet": "Inputs",
       "cell": "C9"
@@ -214,7 +214,7 @@
     {
       "kind": "assertion",
       "line": 11,
-      "source_text": "Expect error_check is not spreadsheet error as \"no-error-value\"",
+      "source_text": "Record whether error check is not spreadsheet error as \"no-error-value\"",
       "assertion_id": "no-error-value",
       "target": "error_check",
       "operator": "not_spreadsheet_error"

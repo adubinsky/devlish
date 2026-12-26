@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking language changes
+
+See the [upgrade guide](docs/UPGRADING.md) before rebuilding procedures. Methods use `Return`. Programs use `Respond with`. File replacement requires `Overwrite` and a file destination.
+
+Put conditions before actions. Use indented fields for record assignments and responses. Replace list `Add` with `Append`. File output keeps `Append … to file …`. Use `Add x to y and save as total` only for numbers. This instruction requires the updated VM with `NUMERIC_ADD` support. Use `Read cell "B2" from worksheet "Summary" as total` for spreadsheets. See the [procedure examples](docs/LANGUAGE_REFERENCE.md#procedures-and-skills).
+
+Recompile programs and their imports together. Source hashes change. Submit new artifacts through the existing admission process before deployment.
+
+| Operation | Previous | Current |
+| --- | --- | --- |
+| Assign | `x equals v` | `Set x to v`. Keep `equals` for comparisons. |
+| Show output or read a document field | `Print`, `Find` | `Show`, `Set total to amount of document`. |
+| Read an answer | `Ask`, `Ask multiline` | `Get x from the caller with prompt "Prompt"`, `Get multiline x from the caller with prompt "Prompt"` |
+| Read without a prompt | `Read stdin as x` | `Read input as x` or `Read multiline input as x` |
+| Call a model or JEV | `Ask the model`, `Ask JEV` | `Send p to the model and save as x`, `Send b to JEV and save as x` |
+| Record a test result | `Expect` | `Record whether x equals v as "id"` |
+| Validate | `should`, `Verify`, `Check for` | `must`, `Require document has field amount`. Scenario files keep `should`. |
+| Control a loop | `Break`, `Continue` | `Stop loop`, `Start next iteration` |
+| Remove a list item | `Pop from` | `Remove last item from items and save as x` |
+| Request review | `Checkpoint` | `Pause for "Review" saving context as state` |
+| Read time or draw a number | `Clock`, `Random` | Declare `Current time` or `Randomness`. Use `Read the current unix time as x`, `Read the current ISO time as x` or `Draw a random number as x`. |
+| Copy a value or load a file | `Nickname`, `Symbol`, `Handle`, `Load x from path` | `Set x to source`, `Read text from path as x` |
+| Send mail | `Email recipient` | `Send email to recipient`. `Notify` still uses the notification service. |
+
+Use `true`, `false` and `null`. Write `minimum of`, `maximum of`, `average of`, `words of`, `matches shape` and `matches the pattern`. Include `of` after `trim`, `uppercase`, `lowercase`, `normalize whitespace`, `title case` and `sentence case`. Encode text with `bytes from text`. Check old programs for names that now resolve as variables or fields.
+
+
 ### Added
 - Choose one value with Case, When, and Otherwise. The first matching When runs, later arms do not, and Otherwise is the default. A top-level When line is still a trigger.
 - Say is empty or is blank. Empty means missing or zero-length text. Blank also includes whitespace-only text. Numbers, booleans, lists, and records are neither. The same words work in a where clause.

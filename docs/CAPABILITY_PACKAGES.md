@@ -25,7 +25,7 @@ budgets, or durable records ([AGENTS.md](../AGENTS.md)).
 
 A versioned, catalog-admitted (or signed) module that:
 
-1. Exposes a narrow English API (for example `Ask the model…`,
+1. Exposes a narrow English API (for example `Get model from the caller`,
    `Fetch from payments…`, `Query the ledger…`).
 2. Declares the **only** host effects it may request (`llm_complete`,
    `http_request` to allowlisted hosts, `service_call` for data, clock,

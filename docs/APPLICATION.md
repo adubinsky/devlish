@@ -238,7 +238,7 @@ and HTTP requests require literal approved paths/endpoints. Writes require a
 literal approved path and literal text from `write_contents`; dynamic model
 output cannot become file content. Python and shell output extensions are
 prohibited. Process execution, services, broad filesystem authority, copies,
-moves, downloads, routes, and direct Print are outside this authoring profile.
+moves, downloads, routes, and direct Show are outside this authoring profile.
 Consequently shell and chmod requests are rejected even inside branches or
 recovery blocks. Other permitted effects still require declarations and policy
 approval at execution time.

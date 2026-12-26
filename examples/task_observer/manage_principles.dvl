@@ -12,75 +12,84 @@ Permissions:
   Write files
   Filesystem operations
 
-workspace_dir equals workspace
-principles_path equals workspace_dir plus "/cross-cutting-principles.md"
+Set workspace dir to workspace
+Set principles path to format "{}{}" with workspace dir, "/cross-cutting-principles.md"
 
 # Ensure file exists
 Check if principles_path exists as file_exists
 
-If file_exists equals false:
+If file exists equals false:
   Create directory workspace_dir
-  Export "# Cross-Cutting Principles\n\nPrinciples that apply to all skills. Read as a mandatory checklist\nduring any skill creation or regeneration.\n\n---\n" to principles_path
+  Export "# Cross-Cutting Principles\n\nPrinciples that apply to all skills. Read as a mandatory checklist\nduring any skill creation or regeneration.\n\n---\n" to principles path
 
 If action equals "add":
   # Find next principle number
-  Read text from principles_path as content
-  lines equals split content by "\n"
+  Read text from principles path as content
+  Set lines to split content by "\n"
 
-  max_num equals 0
+  Set max num to 0
   For each line in lines:
     If line contains "### ":
-      after_hash equals replace "### " in line with ""
-      parts equals split after_hash by "."
-      num_text equals first of parts
-      num_text equals trim num_text
-      If num_text is greater than max_num:
-        max_num equals num_text times 1
+      Set after hash to replace "### " in line with ""
+      Set parts to split after hash by "."
+      Set num text to first of parts
+      Set num text to trim of num text
+      If num text is greater than max num:
+        Set max num to num text times 1
 
-  next_num equals max_num plus 1
+  Set next num to max num plus 1
 
-  entry equals "\n### " plus next_num plus ". " plus title plus "\n"
-  entry equals entry plus "**Added:** 2026-07-11\n"
-  entry equals entry plus "**Applies to:** " plus applies_to plus "\n"
-  entry equals entry plus "**Requirement:** " plus requirement plus "\n"
-  entry equals entry plus "**Propagation:** " plus propagation plus "\n"
-  entry equals entry plus "**Status:** active\n"
+  Set entry to format "{}{}{}{}{}" with "\n### ", next num, ". ", title, "\n"
+  Set entry to format "{}{}" with entry, "**Added:** 2026-07-11\n"
+  Set entry to format "{}{}{}{}" with entry, "**Applies to:** ", applies_to, "\n"
+  Set entry to format "{}{}{}{}" with entry, "**Requirement:** ", requirement, "\n"
+  Set entry to format "{}{}{}{}" with entry, "**Propagation:** ", propagation, "\n"
+  Set entry to format "{}{}" with entry, "**Status:** active\n"
 
-  Append entry to file principles_path
+  Append entry to file principles path
 
-  Respond with record with "added" as status and next_num as principle_id and title as title
+  Respond with:
+    status: "added"
+    principle id: next num
+    title: title
 
 If action equals "list":
-  Read text from principles_path as content
-  lines equals split content by "\n"
+  Read text from principles path as content
+  Set lines to split content by "\n"
 
-  principles equals list of "init"
-  current_title equals ""
-  current_status equals ""
-  in_principle equals false
+  Set principles to list of "init"
+  Set current title to ""
+  Set current status to ""
+  Set in_principle to false
 
   For each line in lines:
     If line contains "### ":
       If in_principle equals true:
-        If current_status contains "active":
-          entry equals record with current_title as title and current_status as status
+        If current status contains "active":
+          Create a record named entry:
+            title: current title
+            status: current status
           Append entry to principles
-      in_principle equals true
-      current_title equals replace "### " in line with ""
-      current_title equals trim current_title
-      current_status equals "active"
+      Set in_principle to true
+      Set current title to replace "### " in line with ""
+      Set current title to trim of current title
+      Set current status to "active"
 
     If line contains "**Status:**":
-      current_status equals replace "**Status:** " in line with ""
-      current_status equals trim current_status
+      Set current status to replace "**Status:** " in line with ""
+      Set current status to trim of current status
 
   # Capture the last principle
   If in_principle equals true:
-    If current_status contains "active":
-      entry equals record with current_title as title and current_status as status
+    If current status contains "active":
+      Create a record named entry:
+        title: current title
+        status: current status
       Append entry to principles
 
-  active_list equals reject principles where item equals "init"
-  active_count equals count of active_list
+  Set active list to reject principles where item equals "init"
+  Set active count to count of active list
 
-  Respond with record with active_list as principles and active_count as count
+  Respond with:
+    principles: active list
+    count: active count

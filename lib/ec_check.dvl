@@ -12,27 +12,36 @@ inputs:
   longitude
 
 # Step 1: Census geocoding
-census url equals "https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=" plus longitude plus "&y=" plus latitude plus "&benchmark=Public_AR_Current&vintage=Census2020_Current&format=json"
-Get the url at census url as census response
-census body equals body of census response
+Set census url to format "{}{}{}{}{}" with "https://geocoding.geo.census.gov/geocoder/geographies/coordinates?x=", longitude, "&y=", latitude, "&benchmark=Public_AR_Current&vintage=Census2020_Current&format=json"
+HTTP GET census url as census response
+Set census body to body of census response
 
 # Step 2: DOE Coal Closure layer
-coal url equals "https://arcgis.netl.doe.gov/server/rest/services/Hosted/2024_Coal_Closure_Energy_Communities/FeatureServer/0/query?geometry=" plus longitude plus "," plus latitude plus "&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnGeometry=false&outFields=*&f=json"
-Get the url at coal url as coal response
-coal body equals body of coal response
+Set coal url to format "{}{}{}{}{}" with "https://arcgis.netl.doe.gov/server/rest/services/Hosted/2024_Coal_Closure_Energy_Communities/FeatureServer/0/query?geometry=", longitude, ",", latitude, "&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnGeometry=false&outFields=*&f=json"
+HTTP GET coal url as coal response
+Set coal body to body of coal response
 
 # Step 3: DOE Statistical Area layer
-stat url equals "https://arcgis.netl.doe.gov/server/rest/services/Hosted/2024_MSAs_NonMSAs_that_are_Energy_Communities/FeatureServer/0/query?geometry=" plus longitude plus "," plus latitude plus "&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnGeometry=false&outFields=*&f=json"
-Get the url at stat url as stat response
-stat body equals body of stat response
+Set stat url to format "{}{}{}{}{}" with "https://arcgis.netl.doe.gov/server/rest/services/Hosted/2024_MSAs_NonMSAs_that_are_Energy_Communities/FeatureServer/0/query?geometry=", longitude, ",", latitude, "&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnGeometry=false&outFields=*&f=json"
+HTTP GET stat url as stat response
+Set stat body to body of stat response
 
 # Determine hits
-coal features equals features of coal body
-stat features equals features of stat body
-coal hit equals false
-coal hit equals true if count of coal features is greater than 0
-stat hit equals false
-stat hit equals true if count of stat features is greater than 0
+Set coal features to features of coal body
+Set stat features to features of stat body
+Set coal hit to false
+If count of coal features is greater than 0:
+  Set coal hit to true
+Set stat hit to false
+If count of stat features is greater than 0:
+  Set stat hit to true
 
 # Build result
-Respond with record with latitude as latitude and longitude as longitude and census body as census and coal hit as coal closure hit and coal body as coal closure and stat hit as statistical area hit and stat body as statistical area
+Respond with:
+  latitude: latitude
+  longitude: longitude
+  census: census body
+  coal closure hit: coal hit
+  coal closure: coal body
+  statistical area hit: stat hit
+  statistical area: stat body

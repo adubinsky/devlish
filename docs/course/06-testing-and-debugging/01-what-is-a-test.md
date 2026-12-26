@@ -24,8 +24,8 @@ behavior.
 ## First Example
 
 Open the files here:
-- [01_branching_workflow.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/01_branching_workflow.dvl#L1)
-- [01_branching_workflow.dvt](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/checks/01_branching_workflow.dvt#L1)
+- [01_branching_workflow.dvl](examples/01_branching_workflow.dvl#L1)
+- [01_branching_workflow.dvt](checks/01_branching_workflow.dvt#L1)
 
 ## Run It
 
@@ -39,8 +39,7 @@ A test is a promise about behavior.
 
 In this lesson, the promise is:
 
-"When the review status is approved, the program should route the work to the
-approved queue."
+"When the review status is approved, the program should return the name of the approved queue."
 
 ## Practice
 

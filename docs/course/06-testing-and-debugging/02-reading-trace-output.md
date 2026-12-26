@@ -22,7 +22,7 @@ Show how a trace helps a beginner understand what the program actually did.
 ## First Example
 
 Use this workflow:
-- [01_branching_workflow.dvl](/Users/admin/code/devlish/docs/course/06-testing-and-debugging/examples/01_branching_workflow.dvl#L1)
+- [01_branching_workflow.dvl](examples/01_branching_workflow.dvl#L1)
 
 Run:
 

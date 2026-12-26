@@ -14,65 +14,77 @@ inputs:
 
 # --- Configuration ---
 
-workspace_dir equals workspace
-log_path equals workspace_dir plus "/log.md"
+Set workspace dir to workspace
+Set log path to format "{}{}" with workspace dir, "/log.md"
 
 # --- Check log exists ---
 
 Check if log_path exists as log_exists
 
-If log_exists equals false:
-  Respond with record with list of "init" as observations and 0 as count
+If log exists equals false:
+  Respond with:
+    observations: list of "init"
+    count: 0
 
 # --- Parse observations ---
 
-Read text from log_path as log_content
-log_lines equals split log_content by "\n"
+Read text from log path as log content
+Set log lines to split log content by "\n"
 
-observations equals list of "init"
-current_id equals 0
-current_title equals ""
-current_status equals ""
-current_skill equals ""
-in_observation equals false
+Set observations to list of "init"
+Set current id to 0
+Set current title to ""
+Set current status to ""
+Set current skill to ""
+Set in_observation to false
 
-For each line in log_lines:
+For each line in log lines:
 
   If line contains "### Observation ":
     # If we were tracking a previous OPEN observation, save it
     If in_observation equals true:
-      If current_status contains "OPEN":
-        entry equals record with current_id as id and current_title as title and current_skill as skill and current_status as status
+      If current status contains "OPEN":
+        Create a record named entry:
+          id: current id
+          title: current title
+          skill: current skill
+          status: current status
         Append entry to observations
 
     # Start new observation
-    in_observation equals true
-    after_prefix equals replace "### Observation " in line with ""
-    parts equals split after_prefix by ":"
-    id_text equals first of parts
-    id_text equals trim id_text
-    current_id equals id_text times 1
-    current_title equals after_prefix
-    current_status equals "OPEN"
-    current_skill equals ""
+    Set in_observation to true
+    Set after prefix to replace "### Observation " in line with ""
+    Set parts to split after prefix by ":"
+    Set id text to first of parts
+    Set id text to trim of id text
+    Set current id to id text times 1
+    Set current title to after prefix
+    Set current status to "OPEN"
+    Set current skill to ""
 
   If line contains "**Status:**":
-    current_status equals replace "**Status:** " in line with ""
-    current_status equals trim current_status
+    Set current status to replace "**Status:** " in line with ""
+    Set current status to trim of current status
 
   If line contains "**Skill:**":
-    current_skill equals replace "**Skill:** " in line with ""
-    current_skill equals trim current_skill
+    Set current skill to replace "**Skill:** " in line with ""
+    Set current skill to trim of current skill
 
 # Capture the last observation if OPEN
 If in_observation equals true:
-  If current_status contains "OPEN":
-    entry equals record with current_id as id and current_title as title and current_skill as skill and current_status as status
+  If current status contains "OPEN":
+    Create a record named entry:
+      id: current id
+      title: current title
+      skill: current skill
+      status: current status
     Append entry to observations
 
 # Filter out the init placeholder
-open_list equals reject observations where item equals "init"
+Set open list to reject observations where item equals "init"
 
-open_count equals count of open_list
+Set open count to count of open list
 
-Respond with record with open_list as observations and open_count as count
+Respond with:
+  observations: open list
+  count: open count

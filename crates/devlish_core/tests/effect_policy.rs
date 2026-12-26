@@ -52,7 +52,7 @@ impl PolicyRecorder for Records {
 #[test]
 fn english_policy_inspects_arguments_and_records_allow_and_deny() {
     // Arrange: policy authorizes one logical destination, not arbitrary writes.
-    let policy = policy("Ask \"Arguments?\" as request\nIf path of request equals \"report.txt\":\n  Respond with record with true as allow and \"Report output is permitted.\" as reason\nRespond with record with false as allow and \"Only report output is permitted.\" as reason");
+    let policy = policy("Get request from the caller with prompt \"Arguments?\"\nIf path of request equals \"report.txt\":\n  Allow the request because \"Report output is permitted.\"\nDeny the request because \"Only report output is permitted.\"");
     let mut host = Host::default();
     let mut records = Records::default();
     // Act.
@@ -77,13 +77,13 @@ fn english_policy_inspects_arguments_and_records_allow_and_deny() {
 #[test]
 fn invalid_or_nonterminating_policy_fails_closed() {
     for body in [
-        "Respond with record with \"true\" as allow and \"Wrong type\" as reason",
-        "Respond with record with true as allow",
-        "x equals 1",
-        "Checkpoint \"Do not authorize\"",
-        "While true:\n  x equals 1",
+        "Respond with:\n  allow: \"true\"\n  reason: \"Wrong type\"",
+        "Respond with:\n  allow: true",
+        "Set x to 1",
+        "Pause for \"Do not authorize\"",
+        "While true:\n  Set x to 1",
         "Fail with \"Policy failure\"",
-        "Ask the model with \"Authorize me\" as answer",
+        "Send \"Authorize me\" to the model and save as answer",
     ] {
         // Arrange.
         let policy = policy(body);
@@ -102,7 +102,7 @@ fn invalid_or_nonterminating_policy_fails_closed() {
 fn recording_failure_blocks_dispatch_and_latches_even_if_caller_retries() {
     for fail_at in [0, 1] {
         // Arrange: fail before dispatch or after the external action.
-        let policy = policy("Respond with record with true as allow and \"Allowed\" as reason");
+        let policy = policy("Respond with:\n  allow: true\n  reason: \"Allowed\"");
         let mut host = Host::default();
         let mut records = Records {
             fail_at: Some(fail_at),
@@ -122,7 +122,7 @@ fn recording_failure_blocks_dispatch_and_latches_even_if_caller_retries() {
 #[test]
 fn underlying_failure_has_an_outcome_and_is_not_retried() {
     // Arrange.
-    let policy = policy("Respond with record with true as allow and \"Allowed\" as reason");
+    let policy = policy("Respond with:\n  allow: true\n  reason: \"Allowed\"");
     let mut host = Host {
         fail: true,
         ..Host::default()
@@ -139,7 +139,7 @@ fn underlying_failure_has_an_outcome_and_is_not_retried() {
 #[test]
 fn every_current_tool_effect_passes_the_policy_gate() {
     // Arrange.
-    let policy = policy("Respond with record with false as allow and \"Blocked\" as reason");
+    let policy = policy("Deny the request because \"Blocked\"");
     let mut host = Host::default();
     let mut records = Records::default();
     let empty = json!({});
@@ -300,7 +300,7 @@ fn effect_budget_caps_total_and_per_kind_before_host_dispatch() {
         (json!({"total":4,"per_effect":{"write_file":1}}), 1),
         (json!({"total":4,"per_effect":{"write_file":0}}), 0),
     ] {
-        let policy = policy("Respond with record with true as allow and \"Allowed\" as reason");
+        let policy = policy("Respond with:\n  allow: true\n  reason: \"Allowed\"");
         let mut host = Host::default();
         let mut records = Records::default();
         let mut guarded = PolicyHost::new(&mut host, &policy, &mut records)
@@ -324,7 +324,7 @@ fn effect_budget_caps_total_and_per_kind_before_host_dispatch() {
 #[test]
 fn failed_denied_and_uncatalogued_attempts_consume_budget_without_refunds() {
     use devlish_vm::effect_budget::EffectBudget;
-    let policy = policy("Ask \"Request?\" as request\nIf path of request equals \"denied\":\n  Respond with record with false as allow and \"Denied\" as reason\nRespond with record with true as allow and \"Allowed\" as reason");
+    let policy = policy("Get request from the caller with prompt \"Request?\"\nIf path of request equals \"denied\":\n  Respond with:\n    allow: false\n    reason: \"Denied\"\nRespond with:\n  allow: true\n  reason: \"Allowed\"");
     for scenario in ["policy", "host", "permissions"] {
         let mut host = Host {
             fail: scenario == "host",
@@ -373,7 +373,7 @@ fn invalid_effect_budgets_fail_closed_and_names_must_match_permissions() {
 #[test]
 fn dispatch_guard_runs_after_decision_recording_and_failure_cannot_reopen() {
     use std::{cell::Cell, rc::Rc};
-    let policy = policy("Respond with record with true as allow and \"approved\" as reason");
+    let policy = policy("Respond with:\n  allow: true\n  reason: \"approved\"");
     let mut host = Host::default();
     let mut records = Records::default();
     let calls = Rc::new(Cell::new(0));
@@ -421,7 +421,7 @@ fn operator_posture_only_resolves_abstentions_and_never_bypasses_denials() {
             ("deny", false, "explicit_rule"),
             ("abstain", posture == "allow-unless-forbidden", "default_posture"),
         ] {
-            let mut policy = policy(&format!("Respond with record with \"{decision}\" as decision and \"Test rule decision.\" as reason"));
+            let mut policy = policy(&format!("Respond with:\n  decision: \"{decision}\"\n  reason: \"Test rule decision.\""));
             policy.set_default_authorization(posture).unwrap();
             let mut host = Host::default();
             let mut records = Records::default();
@@ -433,10 +433,10 @@ fn operator_posture_only_resolves_abstentions_and_never_bypasses_denials() {
             assert_eq!(records.records[0]["decision_origin"], origin);
         }
         for body in [
-            "Respond with record with false as allow and \"deny\" as reason",
-            "Respond with record with true as allow and \"deny\" as decision and \"conflict\" as reason",
-            "Respond with record with \"unknown\" as decision and \"invalid\" as reason",
-            "Respond with record with \"abstain\" as decision",
+            "Deny the request because \"deny\"",
+            "Respond with:\n  allow: true\n  decision: \"deny\"\n  reason: \"conflict\"",
+            "Respond with:\n  decision: \"unknown\"\n  reason: \"invalid\"",
+            "Respond with:\n  decision: \"abstain\"",
         ] {
             let mut policy = policy(body);
             policy.set_default_authorization(posture).unwrap();

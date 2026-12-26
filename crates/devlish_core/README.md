@@ -12,7 +12,7 @@ The original slice compiles the document/assertion workflows used by the
 token-savings examples plus the first normal workflow shape from the
 bytecode/WASM demo:
 
-- `Read XLSX cell "Sheet!A1" as value`
+- `Read cell "A1" from worksheet "Sheet" as value`
 - `Read PDF text "packet.pdf" as packet text`
 - `Read DOCX text "contract.docx" as contract text`
 - `Expect value equals "expected" as "id"`

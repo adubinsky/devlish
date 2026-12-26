@@ -3,4 +3,4 @@
 # Devlish treats the words after "in" as the collection to visit.
 For each status in approved and pending and rejected:
   # The loop gives each value the temporary name status.
-  Print status
+  Show status

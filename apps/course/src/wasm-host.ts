@@ -7,12 +7,12 @@ import { getFixture } from "./fixtures";
 
 export interface WasmHostConfig {
   readFile: (path: string) => string | null;
-  writeFile: (path: string, content: string) => void;
+  writeFile: (request: { content: string }) => void;
   outputs: string[];
 }
 
 /**
- * Create a browser host that resolves Load statements from bundled fixtures
+ * Create a browser host that resolves Read statements from bundled fixtures
  * and captures file writes in memory.
  */
 export function createBrowserHost(): WasmHostConfig {
@@ -22,7 +22,7 @@ export function createBrowserHost(): WasmHostConfig {
     readFile(path: string): string | null {
       return getFixture(path);
     },
-    writeFile(_path: string, content: string): void {
+    writeFile({ content }: { content: string }): void {
       outputs.push(content);
     },
     outputs,

@@ -4,4 +4,4 @@ Operations's Invoice Reviewer:
   review invoice:
     # Import inserts statements from the shared file during compilation.
     Import 05_shared_review_logic.dvl
-    respond with final_label
+    Return final_label

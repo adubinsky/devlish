@@ -4,60 +4,64 @@ Permissions:
   Call language models
   Call LoanReview service
 
-Ask "Private case A?" as private_case_a
-Ask "Private case B?" as private_case_b
-case_shape equals record with "boolean" as needs_review
-If not private_case_a matches shape case_shape:
+Get private_case_a from the caller with prompt "Private case A?"
+Get private case b from the caller with prompt "Private case B?"
+Create a record named case shape:
+  needs review: "boolean"
+If not private_case_a matches shape case shape:
   Fail with "Case A requires a local review flag."
-If not private_case_b matches shape case_shape:
+If not private case b matches shape case shape:
   Fail with "Case B requires a local review flag."
 
 # This exact, approved prompt contains synthetic opaque tokens only.
-prompt equals "Choose the order for recording two review statuses. Return JSON with only steps, a list of two records containing only action and loan_token. Use action record_review for each token exactly once: loan_AB12CD34 and loan_CD56EF78. Do not supply status, destinations, code, or additional fields."
-Ask the model with prompt expecting json as plan
+Set prompt to "Choose the order for recording two review statuses. Return JSON with only steps, a list of two records containing only action and loan_token. Use action record_review for each token exactly once: loan_AB12CD34 and loan_CD56EF78. Do not supply status, destinations, code, or additional fields."
+Send prompt to the model expecting JSON and save as plan
 
 # Validate the ENTIRE plan before the first business tool effect.
-plan_shape equals record with "list" as steps
-If not plan matches shape plan_shape:
+Create a record named plan shape:
+  steps: "list"
+If not plan matches shape plan shape:
   Fail with "The model plan must contain a steps list."
-plan_fields equals keys of plan
-If count of plan_fields is not 1:
+Set plan fields to keys of plan
+If count of plan fields is not 1:
   Fail with "The model plan contains unsupported fields."
-steps equals steps of plan
+Set steps to steps of plan
 If count of steps is not 2:
   Fail with "The model plan must contain exactly two steps."
-seen_a equals false
-seen_b equals false
-step_shape equals record with "text" as action and "text" as loan_token
+Set seen_a to false
+Set seen b to false
+Create a record named step shape:
+  action: "text"
+  loan token: "text"
 For each step in steps:
-  If not step matches shape step_shape:
+  If not step matches shape step shape:
     Fail with "A model step has an invalid shape."
-  step_fields equals keys of step
-  If count of step_fields is not 2:
+  Set step fields to keys of step
+  If count of step fields is not 2:
     Fail with "A model step contains unsupported fields."
   If action of step is not "record_review":
     Fail with "The model requested an uncatalogued tool."
-  token equals loan_token of step
+  Set token to loan token of step
   If token is not "loan_AB12CD34" and token is not "loan_CD56EF78":
     Fail with "The model requested an unauthorized case."
   If token equals "loan_AB12CD34":
     If seen_a equals true:
       Fail with "The model repeated a case."
-    seen_a equals true
+    Set seen_a to true
   If token equals "loan_CD56EF78":
-    If seen_b equals true:
+    If seen b equals true:
       Fail with "The model repeated a case."
-    seen_b equals true
+    Set seen b to true
 
 # Resolve catalogued tool names in Devlish. Never execute model-supplied code.
 For each step in steps:
-  token equals loan_token of step
-  requires_review equals needs_review of private_case_a
+  Set token to loan token of step
+  Set requires review to needs review of private_case_a
   If token equals "loan_CD56EF78":
-    requires_review equals needs_review of private_case_b
-  disposition equals "complete"
-  If requires_review equals true:
-    disposition equals "needs_review"
+    Set requires review to needs review of private case b
+  Set disposition to "complete"
+  If requires review equals true:
+    Set disposition to "needs_review"
   Create LoanReview entry with token as loan_token and disposition as status
 
 # Neither model prose nor service results are a public response.

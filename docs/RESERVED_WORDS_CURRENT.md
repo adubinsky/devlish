@@ -7,14 +7,15 @@ The tables below preserve the legacy Ruby semantic and keyword-ignore
 vocabularies. They are not a canonical reserved-word list for the Rust parser.
 The current parser recognizes contextual English phrases rather than imposing
 these tables as a global ban on variable names. See
-`crates/devlish_core/src/lib.rs` (`parse_statement`, `parse_expression`,
+`crates/devlish_core/src/lib.rs` (`parse_flat_statement`, `parse_expression`,
 `parse_manifest_permission`, and `find_reserved_word_variable`) for enforcement.
 
 Current syntax also includes `Use`, exact numbers, pattern helpers,
-`Ask the model`, `Run catalog tool`, scoped tool permissions, and rule metadata.
+`Send prompt to the model`, `Run catalog tool`, scoped tool permissions, and rule metadata.
 See `LANGUAGE_REFERENCE.md` and `STANDARD_LIBRARY_CURRENT.md` for the current
-inventory. Policy `allow`, `deny`, and `abstain` are returned record values,
-not new statement keywords. Prompt/file/server modes are CLI settings.
+inventory. The parser recognizes complete phrases in context. `Allow the request`, `Deny the request` and `Defer to the operator's default decision` require a reason. They return `allow`, `deny` and `abstain` respectively. See [procedure grammar](LANGUAGE_GRAMMAR.ebnf) for the list, arithmetic, matching and skill forms. Prompt/file/server modes are CLI settings.
+
+`Add` calculates a numeric sum and requires `and save as`. `Append` places a value at the end of a list or a file. File output requires `to file`. Only list operations accept `only if it is absent`.
 
 ## Historical vocabulary
 
@@ -291,7 +292,7 @@ whether a capitalized word or phrase should be reported as an undefined term.
 
 | Term | Meaning |
 | --- | --- |
-| `Get the url at` | HTTP GET request keyword. |
+| `HTTP GET` | HTTP GET request keyword. |
 | `Post to` | HTTP POST request keyword. |
 | `Put to` | HTTP PUT request keyword. |
 | `Delete the url at` | HTTP DELETE request keyword. |

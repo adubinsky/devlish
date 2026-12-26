@@ -1,7 +1,77 @@
 # Devlish Language Reference (Authoring Guide)
 
-Last updated: 2026-10-09
 Status: Current authoring guide.
+
+## Procedures and skills
+
+A skill declares its purpose, inputs and results in the same file as the procedure. Indent each section. Omit Inputs when there are none. Name the permissions the procedure needs.
+
+```devlish
+Skill: Route a ticket
+Purpose:
+  Choose a queue from the ticket title.
+Inputs:
+  Ticket
+Results:
+  Queue
+Procedure:
+  Get ticket from the caller with prompt "Which ticket?"
+  Set queue to "general".
+  If title of ticket contains "password", ignoring case:
+    Set queue to "security".
+  Respond with:
+    queue: queue.
+```
+
+Run `devlish describe FILE` to read the manual from source or compiled bytecode. It shows the declared purpose, inputs, results and permissions without running the procedure. Input labels describe the interface. The caller and file instructions still obtain the data. The host still checks admission, permissions, policy and budgets.
+
+Put the condition first. Indent its actions. A period can end an instruction or field value. Keep punctuation inside quotes when it belongs to the value. Leave import paths unchanged. Use the articles shown in each phrase.
+
+### Lists and records
+
+```devlish
+Create an empty list named decisions.
+Create a record named decision:
+  ticket id: ticket id of ticket
+  queue: queue
+Append decision to decisions.
+Append decision to decisions only if it is absent.
+Find all matches for entry in decisions where queue of entry equals "security" and save as referrals.
+If any entry in referrals where ticket id of entry equals 10:
+  Show "Ticket 10 needs review."
+```
+
+`Append` puts one item at the end of a list and keeps duplicates. The conditional form skips a value already present and preserves earlier duplicates. Use `Find the first match for` to get one match. Choose a member name distinct from other names in the procedure. Use a quoted field label to keep an external key exactly as written.
+
+Use indented fields after `Create a record named …:` and `Respond with:`. Each field needs a unique name and a value. A nested expression can still use a record literal.
+
+### Quantities
+
+```devlish
+Subtract stock quantity from target quantity and save as shortage.
+If shortage is greater than 0:
+  Multiply shortage by unit cost and save as cost.
+  Increase order cost by cost.
+  Add shortage to stock quantity and save as new quantity.
+Divide available units by units per box and save as boxes.
+Round boxes down to a whole number and save as full boxes.
+```
+
+`Add` requires two numbers and a result name. It rejects text and lists. Use `Append value to items` for a list and `Append text to file path` for a file. Arithmetic with `and save as` writes a named result. `Increase` updates a running total. Rounding down uses numeric conversion and floor division by one. Keep monetary values in decimal arithmetic when precision matters.
+
+### Decisions and tools
+
+```devlish
+If tool id of request equals "grep":
+  Deny the request because "This workflow only lists files."
+Defer to the operator's default decision because "The operator controls directory access."
+```
+
+Each decision returns the decision and its reason together. `Allow the request because "…"` returns `allow`. Denial returns `deny`. Deferral returns `abstain` and leaves the decision to the operator's configured default. No decision grants a permission that the host has withheld.
+
+`Run catalog tool "ls" with argument "-1" and save as result` builds a one-argument request. For a prepared request use `Run catalog tool request as result`. Both go through the catalog and host checks.
+
+
 
 Devlish is documented as a controlled subset of English.
 Internal grammar notation is descriptive only.
@@ -42,50 +112,47 @@ configuration, project overrides, and the differences between host profiles.
 
 ## 2) Rule File Grammar (Most Common)
 
-### Load input
+### Read a file
 
 ```text
-Load document
-Load contract.pdf
+Read text from "notice.txt" as notice
+Read JSON from "invoice.json" as invoice
 ```
 
-### Ask for console input
+### Get console input
 
 ```text
-Ask "What is your name?" as user name
-Ask multiline "Paste the review notes" as review notes
+Get user name from the caller with prompt "What is your name?"
+Get multiline review notes from the caller with prompt "Paste the review notes"
 Read input as favorite color
 Read multiline input as raw notes
-Read stdin as raw payload
 ```
 
-`Ask` shows a prompt and saves one input value. `Ask multiline` marks the value
-as multi-line input. `Read input` and `Read stdin` save input without a prompt;
-the `Read multiline ...` forms do the same for multi-line text.
+`Get name from the caller` saves one input value. Use `with prompt` to supply the question. `Get multiline name from the caller` marks the value
+as multi-line input. `Read input` saves input without a prompt.
+`Read multiline input` reads several lines.
 
 ### Produce output
 
 ```text
-Print user_name
+Show user_name
 Show "done"
-Write user_name to "tmp/name.txt"
-Overwrite user_name to "tmp/name.txt"
+Overwrite user_name to file "tmp/name.txt"
 Export report to "tmp/report.json"
 Export rows to "tmp/rows.csv" as CSV
 Append "processed\n" to file "tmp/run.log"
 ```
 
-`Write` saves text output. `Overwrite ... to ...` is the explicit overwrite
-form. `Export` saves text too, and exports records/lists as pretty JSON by
-default. `Export ... as CSV` writes a list of records as a CSV table.
-`Append ... to file ...` explicitly appends text instead of overwriting.
+`Show` emits a value and lets the program continue.
+
+Use `Overwrite value to file path` to replace file contents. Use `Append value to file path` to keep the current contents and add text at the end. Use `Export` for serialized output, including JSON records and CSV tables. The host checks the path and mode for each operation. The permission remains `Write files`.
 
 ### Read typed files
 
 ```text
 Read JSON from "packet.json" as packet
 Read CSV from "invoices.csv" as invoices
-Read XLSX cell "Sheet1!B2" as total_amount
+Read cell "B2" from worksheet "Sheet1" as total_amount
 Read PDF text "packet.pdf" as packet_text
 Read DOCX text "contract.docx" as contract_text
 ```
@@ -99,7 +166,7 @@ underscore-separated keys. LF and CRLF separate records outside double-quoted
 fields; inside quoted fields, commas and line breaks (including blank lines)
 are preserved exactly, and doubled quotes (`""`) decode to a single quote.
 The final record needs no trailing newline. Blank records are skipped; missing
-columns become `nil`, and extra columns are ignored. An unclosed quoted field
+columns become `null`, and extra columns are ignored. An unclosed quoted field
 fails the read.
 
 ### Define terms
@@ -114,21 +181,12 @@ Use `is` for definitions.
 ### Require content
 
 ```text
-Document must contain liability clause
-Document should have Termination Clause
-Require indemnification clause in document
-Check for governing law clause
+Require notice contains "payment terms"
+Require invoice has fields amount, status
+Set total to amount of invoice
 ```
 
-### Extract values
-
-```text
-Find liability cap and save as liability_cap
-Extract effective date and save as effective_date
-Find contract value
-```
-
-If `save as` is omitted, Devlish auto-creates a variable name.
+Use `contains` to search text. Use `is in` for list membership. Read a field from a named record with `of`. A required field can still have a null value. Check the value separately.
 
 ### Validate values
 
@@ -137,11 +195,11 @@ liability_cap must be at least 1000000
 termination_days must be at most 30
 status must equal "approved"
 notes must contain "signed"
-invoice_code must match "INV-*"
+invoice_code must match the wildcard "INV-*"
 contact_email must be present
 legacy_field must be missing
 status must be one of list of "approved", "pending"
-Verify contract_value is at least 10000
+contract_value must be at least 10000
 ```
 
 Empty text:
@@ -152,57 +210,62 @@ If note is empty:
 If notes is blank:
   Fail with "Notes are required."
 If note is not empty:
-  Print note
+  Show note
 ```
 
-`is empty` is true when the value is missing, or when it is text of length 0.
-`is blank` is true when the value is missing, or when the text is empty or
-only whitespace, so `"   "` is blank and is not empty. A number, boolean,
-list, or record is neither empty nor blank. `equals ""` still compares with
-an empty string.
+Use `is missing` for null and `is present` for a value other than null. Empty text, lists, records and bytes have size zero. Blank text contains only whitespace or has zero length. Null is neither empty nor blank. To require meaningful text, check presence and type before testing for blank text.
 
 Validation statements record structured validation results and fail the run when
-the rule does not pass. Use `Require` for arbitrary conditions, `Expect` for
-test assertions, and `must` / `should` validation phrases for business-rule
+the rule does not pass. Use `Require` for arbitrary conditions, `Record whether` for
+test assertions, and `must` validation phrases for business-rule
 checks on named values.
 
-### Assign calculations/logic
+### Assign a value
+
+Use `Set` for a name or a field. Put the condition on an If line before the action. Use `equals` inside a comparison. If a name includes the word `to`, use underscores in that name so the parser can find the delimiter.
+
+`Set` changes a value. `Set new name to old name` copies the current value to another name.
 
 ```text
-total exposure equals liability_cap + deductible
-adjusted amount equals base amount plus surcharge if risk score > 70
+Set tasks to list of "draft", "check"
+Append "send" to tasks
+Remove last item from tasks and save as next_task
+Set action to next_task
 ```
 
-Supported math words/operators:
-- `plus`, `minus`, `times`, `divided by`
-- `+`, `-`, `*`, `/`
+Here `action` is "send" and `tasks` contains "draft" and "check".
 
-Supported condition words:
-- comparisons: `> < >= <= equals`, and `is` for the same comparison
-- emptiness: `is empty`, `is blank`, `is not empty`, `is not blank`
-- boolean: `and`, `or`
+```text
+Set total exposure to liability_cap plus deductible
+If risk score is greater than 70:
+  Set adjusted amount to base amount plus surcharge
+```
+
+Use `plus`, `minus`, `times` and `divided by` for numbers. Compare with `equals`, `is not`, `is at least`, `is at most`, `is greater than` or `is less than`. Combine conditions with `and` or `or`.
 
 ### Lists, records, and helpers
 
 ```text
-statuses equals list of "approved", "pending", and "rejected"
-invoice equals record with 1200 as amount and "pending" as status
-first_status equals first of statuses
-invoice_amount equals amount of invoice
+Set statuses to list of "approved", "pending", and "rejected"
+Create a record named invoice:
+  amount: 1200
+  status: "pending"
+Set first_status to first of statuses
+Set invoice_amount to amount of invoice
 Set amount of invoice to 1300
-sorted_statuses equals sort statuses
-invoice_keys equals keys of invoice
-cleaned_statuses equals map statuses to trim item
-kept_statuses equals reject cleaned_statuses where item is "pending"
-status_count equals reduce kept_statuses starting at 0 with total and item to total plus 1
-pending_invoice equals find invoices where status equals "pending"
-large_invoices equals filter invoices where amount >= 1000
-by_status equals group invoices by status
-indexed_invoices equals index invoices by invoice_id
-first_three equals take 3 of invoices
-remaining equals drop 3 of invoices
-chunks equals chunk invoices by 10
-combined_statuses equals union of statuses and archived_statuses
+Set sorted_statuses to sort statuses
+Set invoice_keys to keys of invoice
+Set cleaned_statuses to map statuses to trim of item
+Set kept_statuses to reject cleaned_statuses where item equals "pending"
+Set status_count to reduce kept_statuses starting at 0 with total and item to total plus 1
+Find the first match for item in invoices where status of item equals "pending" and save as pending_invoice
+Find all matches for item in invoices where amount of item is at least 1000 and save as large_invoices
+Set by_status to group invoices by status
+Set indexed_invoices to index invoices by invoice_id
+Set first_three to take 3 of invoices
+Set remaining to drop 3 of invoices
+Set chunks to chunk invoices by 10
+Set combined_statuses to union of statuses and archived_statuses
 ```
 
 ### Callback expressions in collection helpers
@@ -214,14 +277,14 @@ the accumulator and the element). Reach an element's record fields with
 `<field> of item`:
 
 ```text
-doubled equals map xs to item times 2
-large_totals equals filter invoices where amount of item times quantity of item > 1000
-open_or_new equals filter invoices where status of item is "open" or status of item is "new"
-first_big equals find invoices where amount of item > cap
-any_overdue equals any of invoices where days of item > 30
-all_flags_set equals all of flags
-total equals reduce xs starting at 0 with total and item to total plus item
-by_value equals sort invoices by amount of item times quantity of item
+Set doubled to map xs to item times 2
+Find all matches for item in invoices where amount of item times quantity of item is greater than 1000 and save as large_totals
+Find all matches for item in invoices where status of item equals "open" or status of item equals "new" and save as open_or_new
+Find the first match for item in invoices where amount of item is greater than cap and save as first_big
+Set any_overdue to any of invoices where days of item is greater than 30
+Set all_flags_set to all of flags
+Set total to reduce xs starting at 0 with total and item to total plus item
+Set by_value to sort invoices by amount of item times quantity of item
 ```
 
 These compile to inline loops over the list; there are no function values at
@@ -234,8 +297,8 @@ In class-style programs a helper method can be the callback. `using <method>`
 calls the method once per element with the element as its argument:
 
 ```text
-cleaned equals map raw_rows using normalize row
-kept equals filter rows using is valid
+Set cleaned to map raw_rows using normalize row
+Set kept to filter rows using is valid
 ```
 
 Method calls (including these helper callbacks) are inlined at compile time,
@@ -244,13 +307,15 @@ so recursive method calls are a compile error.
 Nested field reads and writes use the same English path shape:
 `amount of invoice of packet`. `Set amount of invoice of packet to 1300`
 updates `packet.invoice.amount`; missing intermediate records are created during
-the update, while reads of missing fields return `nil`.
+the update, while reads of missing fields return `null`.
 
 Record field requirements and schema-like shape checks are available in
 conditions:
 
 ```text
-invoice_shape equals record with "number" as amount and "text" as customer
+Create a record named invoice_shape:
+  amount: "number"
+  customer: "text"
 Require invoice has fields amount, customer
 Require invoice matches shape invoice_shape
 ```
@@ -265,11 +330,11 @@ Current helpers include `count`, `first`, `last`, `unique`, `flatten`,
 `find`, `filter`, `reject`, `any`, `all`, `group`, `index`, `partition`,
 `take`, `drop`, `zip`, `chunk`, `union`, `intersection`, `difference`,
 `uppercase`, `lowercase`, `trim`, `normalize whitespace`, `slugify`,
-`title case`, `sentence case`, `words`, `contains ... in ...`,
-`starts with ... in ...`, `ends with ... in ...`, `length`, `round`, `abs`,
+`title case`, `sentence case`, `words`, `text contains fragment`,
+`text starts with prefix`, `text ends with suffix`, `byte length of`, `round`, `abs`,
 `replace`, `split`, `join`, `item`, `slice`, `keys`, `values`, `entries`,
-`has_fields`, `matches_shape`, `type of`, `bytes of`, `bytes from hex`,
-`text from bytes`, `hex of`, `format`, `count from`, `repeat`, `cycle`,
+`has_fields`, `matches_shape`, `type of`, `bytes from text`, `bytes from hex`,
+`text from bytes`, `hex of`, `format`, `integers from`, `repeat`, `cycle`,
 `error ... saying`, and `schedule of`.
 
 ### Arithmetic operators
@@ -277,18 +342,18 @@ Current helpers include `count`, `first`, `last`, `unique`, `flatten`,
 Beyond `plus`, `minus`, `times`, and `divided by`:
 
 ```text
-remainder equals total modulo 3
-buckets equals total integer divided by 12
-growth equals principal times decimal 1.05 to the power of years
-area equals side squared
-volume equals side cubed
+Set remainder to total modulo 3
+Set buckets to total integer divided by 12
+Set growth to principal times decimal 1.05 to the power of years
+Set area to side squared
+Set volume to side cubed
 ```
 
-- `modulo` (or `%`) follows Python's sign rules: `-7 modulo 3` is `2` for
+- `modulo` follows Python's sign rules: `-7 modulo 3` is `2` for
   integers and fractions; decimals keep the dividend's sign.
-- `integer divided by` (or `//`) floors for integers, floats, and fractions;
+- `integer divided by` floors for integers, floats, and fractions;
   decimals truncate toward zero (Python `Decimal` semantics).
-- `to the power of` (or `**` / `^`) binds tighter than `times`, so
+- `to the power of` binds tighter than `times`, so
   `3 times 2 to the power of 2` is `12`. `squared` and `cubed` are shorthand
   for powers of 2 and 3. Decimal and fraction exponents must be whole
   numbers (fractional powers require an explicit float conversion).
@@ -297,12 +362,12 @@ volume equals side cubed
 Bitwise operations use whole numbers. Boolean `and` / `or` are unchanged.
 
 ```text
-masked equals 6 bitwise and 3
-either equals 6 bitwise or 3
-mixed equals 6 bitwise xor 3
-flipped equals bitwise not of 0
-shifted equals 1 shifted left by 3
-back equals 8 shifted right by 1
+Set masked to 6 bitwise and 3
+Set either to 6 bitwise or 3
+Set mixed to 6 bitwise xor 3
+Set flipped to bitwise not of 0
+Set shifted to 1 shifted left by 3
+Set back to 8 shifted right by 1
 ```
 
 - `bitwise or` binds loosest, then `bitwise xor`, then `bitwise and`, then
@@ -317,13 +382,13 @@ Plain numbers are floats (with whole numbers kept as integers). For money and
 other exact arithmetic, use decimals and fractions:
 
 ```text
-price equals decimal 19.99
-total equals price times 3
-tax equals round total times decimal 0.0825 to 2 decimal places
-share equals fraction 1 over 3
-sum_exact equals sum of list of decimal 0.1, decimal 0.2, decimal 0.3
-converted equals decimal of some_number
-plain equals numeric value of total
+Set price to decimal 19.99
+Set total to price times 3
+Set tax to round total times decimal 0.0825 to 2 decimal places
+Set share to fraction 1 over 3
+Set sum_exact to sum of list of decimal 0.1, decimal 0.2, decimal 0.3
+Set converted to decimal of some_number
+Set plain to numeric value of total
 ```
 
 - `decimal <digits>` is exact from the source text: `decimal 19.99` is
@@ -343,35 +408,31 @@ plain equals numeric value of total
   `ceiling`, `floor`) for other modes. The result is a decimal.
 - `sum of`, `average of`, `minimum of`, `maximum of`, and `sort` are exact
   over lists containing decimals or fractions.
-- Decimals print and concatenate as their quantity (`"total: " plus decimal
-  19.99` is `"total: 19.99"`); in JSON output they appear as tagged records
-  (`{"__type": "decimal", "value": "59.97"}`), so exactness survives
-  journaling, checkpoints, and the browser runtime.
+- Use `format "total: {}" with decimal 19.99` for text. JSON preserves the decimal tag and its exact value.
 
 ### Bytes
 
 Binary values are exact bytes, not text. Text is encoded and decoded as UTF-8:
 
 ```text
-payload equals bytes of "hi"
-same equals bytes "hi"
-raw equals bytes from hex "6869"
-plain equals text from bytes payload
-digits equals hex of payload
-size equals length of payload
-kind equals type of payload
-joined equals bytes "h" plus bytes of "i"
+Set payload to bytes from text "hi"
+Set raw to bytes from hex "6869"
+Set plain to text from bytes payload
+Set digits to hex of payload
+Set size to byte length of payload
+Set kind to type of payload
+Set joined to join bytes left with right
 ```
 
-- `bytes of <text>`, `bytes from text <text>`, and `bytes "<text>"` encode UTF-8.
+- `bytes from text <text>` encodes UTF-8.
   A quoted form folds at compile time.
 - `bytes from hex "<hex>"` reads an even number of hex digits. A bad quoted
   literal is a compile error; a bad runtime value fails the program.
 - `text from bytes <bytes>` decodes UTF-8 and fails when the bytes are not
   text. `hex of <bytes>` returns lowercase hex.
-- `length of` a bytes value is the byte count. `type of` returns `"bytes"`.
-  `plus` joins two bytes values. Arithmetic with a bytes value is an error.
-  Joining bytes with text renders the bytes as hex.
+- `byte length of` a bytes value is the byte count. `type of` returns `"bytes"`.
+  Use `join bytes left with right` for two byte sequences.
+
 - In JSON output, bytes are a tagged record
   (`{"__type": "bytes", "value": "6869"}`). A shape check for `bytes` matches
   that value; a shape check for `record` does not.
@@ -382,9 +443,9 @@ joined equals bytes "h" plus bytes of "i"
 `with` clause supplies positional values, split on `and`.
 
 ```text
-label equals format "{name} owes {amount:.2}" with record with "Ada" as name and decimal 19.9 as amount
-padded equals format "{0:*>6}" with 42
-grouped equals format "{0:,.2}" with 1234567.5
+Set label to format "{name} owes {amount:.2}" with record with "Ada" as name and decimal 19.9 as amount
+Set padded to format "{0:*>6}" with 42
+Set grouped to format "{0:,.2}" with 1234567.5
 ```
 
 - `{{` and `}}` are literal braces. A missing field, a missing index, an
@@ -400,13 +461,13 @@ grouped equals format "{0:,.2}" with 1234567.5
 at 10,000 values.
 
 ```text
-span equals count from 1 to 3
-taken equals count from 0 taking 3
-reps equals repeat "x" times 2
-cycled equals cycle list of 1, 2 taking 5
+Set span to integers from 1 to 3
+Set taken to integers from 0 taking 3
+Set reps to repeat "x" times 2
+Set cycled to cycle list of 1, 2 taking 5
 ```
 
-- `count from A to B` is inclusive. It is empty when B is less than A.
+- `integers from A to B` is inclusive. It is empty when B is less than A.
 - A negative count, or a count above 10,000, is an error. Cycling an empty
   list for a positive count is an error.
 
@@ -417,11 +478,11 @@ value stores it as `last_error` when a `Try` recovers. A plain text failure
 still stores `{"message": "..."}`.
 
 ```text
-problem equals error "parse" saying "bad json"
+Set problem to error "parse" saying "bad json"
 Try:
   Fail with problem
 Otherwise:
-  recovered_kind equals kind of last_error
+  Set recovered_kind to kind of last_error
 ```
 
 ### Schedules
@@ -431,9 +492,9 @@ existing sequential loop and journaled effects. It does not start parallel
 work.
 
 ```text
-plan equals schedule of list of "read", "check", "write"
-nxt equals next step after "read" in plan
-done equals next step after "write" in plan
+Set plan to schedule of list of "read", "check", "write"
+Set nxt to next step after "read" in plan
+Set done to next step after "write" in plan
 ```
 
 - `type of` a schedule is `"schedule"`. A shape check for `record` does not
@@ -447,12 +508,13 @@ Regular-expression helpers use standard regex syntax inside a double-quoted
 pattern, with an English surface:
 
 ```text
-ok equals yes if code matches the pattern "^[A-Z]{2}-[0-9]+$"
-m equals first match of "(?P<user>[a-z]+)@(?P<host>[a-z]+)" in email
-nums equals all matches of "[0-9]+" in text
-clean equals replace matches of "[0-9]+" in text with "#"
-parts equals split text by pattern "[,;] *"
-hits equals all matches of "abc" in text ignoring case
+If code matches the pattern "^[A-Z]{2}-[0-9]+$":
+  Set ok to true
+Set m to first match of "(?P<user>[a-z]+)@(?P<host>[a-z]+)" in email
+Set nums to all matches of "[0-9]+" in text
+Set clean to replace matches of "[0-9]+" in text with "#"
+Set parts to split text by pattern "[,;] *"
+Set hits to all matches of "abc" in text ignoring case
 ```
 
 - `matches the pattern` (or `matches pattern`) is a condition: true when the
@@ -460,7 +522,7 @@ hits equals all matches of "abc" in text ignoring case
   match).
 - `first match of` returns a match record with `text`, `start`/`end`
   (character offsets), `groups` (positional captures, null when unmatched),
-  and `named` (named captures via `(?P<name>...)`) — or `nil` when nothing
+  and `named` (named captures via `(?P<name>...)`) — or `null` when nothing
   matches.
 - `all matches of` returns the matched strings; `replace matches of ... with`
   replaces every occurrence (`$1` / `${name}` in the replacement refer to
@@ -475,12 +537,12 @@ hits equals all matches of "abc" in text ignoring case
 ### Date helpers
 
 ```text
-due_date equals add 7 days to "2026-06-30"
-span equals days between "2026-06-30" and due_date
-business_span equals business days between "2026-06-30" and due_date
+Set due_date to the date 7 days after "2026-06-30"
+Set span to days between "2026-06-30" and due_date
+Set business_span to business days between "2026-06-30" and due_date
 ```
 
-Date helpers use ISO `YYYY-MM-DD` strings. Invalid dates produce `nil` or an
+Date helpers use ISO `YYYY-MM-DD` strings. Invalid dates produce `null` or an
 empty string depending on the helper. Business days count Monday through
 Friday and do not include a holiday calendar.
 
@@ -488,18 +550,18 @@ Friday and do not include a holiday calendar.
 
 ```text
 For each status in statuses:
-  Print status
+  Show status
 
 While retry_count is less than 3:
-  retry_count equals retry_count plus 1
+  Set retry_count to retry_count plus 1
 
-Until status is "complete":
-  status equals "complete"
+Until status equals "complete":
+  Set status to "complete"
 ```
 
-Use `Continue` inside a loop to skip the rest of the current pass. In `For each`,
+Use `Start next iteration` inside a loop to skip the rest of the current pass. In `For each`,
 it advances to the next item; in `While` and `Until`, it rechecks the condition.
-Use `Break` to stop the loop. Both affect the nearest enclosing loop.
+Use `Stop loop` to stop the loop. Both affect the nearest enclosing loop.
 
 ### Choosing one value
 
@@ -524,12 +586,12 @@ It does not choose a branch.
 ### Failure, requirements, and recovery
 
 ```text
-Require review_status is "approved" otherwise fail with "Review must be approved"
+Require review_status equals "approved" otherwise fail with "Review must be approved"
 
 Try:
-  Require review_status is "approved" otherwise fail with "Review must be approved"
+  Require review_status equals "approved" otherwise fail with "Review must be approved"
 Otherwise:
-  review_status equals "manual_review"
+  Set review_status to "manual_review"
 
 Fail with "Contact email is required"
 ```
@@ -538,7 +600,7 @@ Fail with "Contact email is required"
 read/write, or explicit `Fail with` errors, Devlish stores `last_error` and
 runs the `Otherwise` body instead of stopping the whole program.
 
-`Break` and `Continue` close recovery scopes they exit. A later failure cannot
+`Stop loop` and `Start next iteration` close recovery scopes they exit. A later failure cannot
 enter an exited block's `Otherwise`; a `Try` surrounding the loop remains active.
 Loop control inside `Otherwise` follows the same rule; that block's own recovery
 handler has already been removed. Closing scopes counts toward instruction limits.
@@ -546,28 +608,25 @@ handler has already been removed. Closing scopes counts toward instruction limit
 ### Assertions and test runs
 
 ```text
-amount equals 1200
-Expect amount equals 1200 as "amount-is-1200"
+Set amount to 1200
+Record whether amount equals 1200 as "amount-is-1200"
 Export assertions to "tmp/assertions.json"
 ```
 
-Run with `devlish run file.dvl --test` to make failed assertions produce a
+A failed assertion records the result and lets execution continue. Use `Require` to interrupt the workflow on failure. Run with `devlish run file.dvl --test` to make failed assertions produce a
 non-zero exit status.
 
 ### Imports and checkpoints
 
 ```text
-Import "shared_rules.dvl"
-
-Checkpoint "Review extracted fields before export"
-Checkpoint "Approval needed" saving context as approval_state
+Pause for "Approval needed" saving context as approval_state
 ```
 
-`Import` resolves relative files at compile time. If a project has
+`Import "shared_rules.dvl"` resolves relative files at compile time. If a project has
 `devlish.toml`, imports also search the project root, `devlish/`, and `lib/`.
 Workflow fragments imported inside class-style methods are inlined before
 bytecode compilation. Duplicate imports and imported-name collisions produce
-compile diagnostics. `Checkpoint` pauses execution and returns structured
+compile diagnostics. `Pause for` pauses execution and returns structured
 context to the caller.
 
 ### Modules and Use
@@ -576,7 +635,7 @@ context to the caller.
 Use the math module.
 Use pi and tau from the math module.
 
-circumference equals math's tau times radius
+Set circumference to math's tau times radius
 Set c to math's pi times diameter
 ```
 
@@ -610,8 +669,9 @@ does not define, are compile errors.
 ### Notifications
 
 ```text
-Email legal@company.com
-Notify operations team if contract_value > 500000
+Send email to "legal@company.com"
+If contract_value is greater than 500000:
+  Notify operations team
 ```
 
 ### HTTP Requests
@@ -622,7 +682,7 @@ to web APIs. Each verb is its own English-natural construct.
 **Retrieving data:**
 
 ```text
-Get the url at "https://api.census.gov/data/2020/acs" as census_data
+HTTP GET "https://api.census.gov/data/2020/acs" as census_data
 ```
 
 **Submitting data:**
@@ -649,7 +709,7 @@ is a string.
 
 | Verb | Syntax | Has body |
 |------|--------|----------|
-| Get | `Get the url at "<url>" as <var>` | No |
+| HTTP GET | `HTTP GET "<url>" as <var>` | No |
 | Post | `Post to "<url>" with <body> as <var>` | Yes |
 | Put | `Put to "<url>" with <body> as <var>` | Yes |
 | Delete | `Delete the url at "<url>" as <var>` | No |
@@ -682,10 +742,10 @@ Delete file "/tmp/scratch.txt"
 
 ```text
 Check if "/inbox/receipt.pdf" exists as file_found
-Get file info for "/inbox/receipt.pdf" as info
+Read file information for "/inbox/receipt.pdf" as info
 ```
 
-`Check if ... exists` stores `true` or `false`. `Get file info` returns a
+`Check if ... exists` stores `true` or `false`. `Read file information` returns a
 record with `path`, `type` ("file", "directory", or "symlink"), `size`
 (bytes), and `modified` (Unix timestamp).
 
@@ -707,7 +767,7 @@ paths. Both return lists that can be iterated with `For each`.
 | Create directory | `Create directory <path>` | (none) |
 | Delete file | `Delete file <path>` | (none) |
 | Check if exists | `Check if <path> exists as <var>` | boolean |
-| Get file info | `Get file info for <path> as <var>` | record |
+| Read file information | `Read file information for <path> as <var>` | record |
 | List files | `List files in <path> as <var>` | list |
 | Find files matching | `Find files matching <pattern> in <dir> as <var>` | list |
 
@@ -719,8 +779,9 @@ and `Fail`.
 **Returning a result (exit 0):**
 
 ```text
-Respond with result
-Respond with record with "completed" as status and file_list as files
+Respond with:
+  status: "completed"
+  files: file_list
 ```
 
 `Respond` serializes the value as JSON, writes it to the program's output,
@@ -729,7 +790,6 @@ and stops execution. This is how a program returns data when called as a tool.
 **Returning an exception (exit 1):**
 
 ```text
-Fail with record with "awaiting_input" as status and "Cannot classify" as message
 Fail with "Something went wrong"
 ```
 
@@ -747,12 +807,8 @@ host that provides the named service (e.g., a WASM host with service bindings).
 For HTTP-based integrations, prefer the HTTP keywords above.
 
 ```text
-Search the <Service> for <query>
-Create <Service> entry with <fields>
-Send email via <Service> to <recipient>
-Send message to <recipient>
-Email <recipient>
-Notify <recipient>
+Send email via NotificationService to mailbox
+Send message via MessagingService to queue
 ```
 
 ### Outbound Language Models
@@ -764,9 +820,9 @@ this over ad-hoc HTTP when the intent is model completion.
 Permissions:
   Call language models
 
-Ask the model with prompt as draft
-Ask the model with prompt expecting json as classification
-Ask the model "claude-sonnet-4-20250514" with prompt as answer
+Send prompt to the model and save as draft
+Send prompt to the model expecting JSON and save as classification
+Send prompt to the model "claude-sonnet-4-20250514" and save as answer
 ```
 
 Configure providers in `~/.devlish/config.toml` (see `devlish harness init-config`).
@@ -803,7 +859,7 @@ A complete local workflow can construct the request inline:
 Permissions:
   Run catalog tool "ls"
 
-Run catalog tool record with "ls" as tool_id and list of "-1" as arguments as tool_result
+Run catalog tool "ls" with argument "-1" and save as tool_result
 Respond with "Local tool completed."
 ```
 
@@ -814,7 +870,7 @@ In ordinary file mode, tool IDs resolve through the startup working directory an
 A policy is another Devlish program. It receives the effect and request, then returns a decision and a nonempty reason:
 
 ```text
-Respond with record with "deny" as decision and "This effect is forbidden." as reason
+Deny the request because "This effect is forbidden."
 ```
 
 Decisions are `allow`, `deny`, or `abstain`; legacy boolean `allow` decisions remain supported. Explicit denials always block. Invalid, conflicting, missing, or failed decisions block as well.
@@ -837,8 +893,8 @@ Typed JEV document evaluation uses the same `llm_complete` effect:
 Permissions:
   Call language models
 
-Ask "Which document batch should be checked?" as batch
-Ask JEV with batch as evaluation
+Get batch from the caller with prompt "Which document batch should be checked?"
+Send batch to JEV and save as evaluation
 Respond with evaluation
 ```
 
@@ -852,10 +908,10 @@ See [JEV provider](JEV_PROVIDER.md) and the
 
 ```text
 Permissions:
-  Clock
+  Current time
   Randomness
 
-Get the current time as now
+Read the current unix time as now
 Draw a random number between 0 and 1 as unit
 Draw a random number between 1 and 6 as roll
 ```
@@ -891,8 +947,8 @@ Available permission types:
 | Write files | `Write files` or `Write files to "<path>"` |
 | HTTP requests | `HTTP requests` or `HTTP requests to "<domain>"` |
 | Call language models | `Call language models` or `Call language models via "<provider>"` |
-| Clock | `Clock` or `Current time` |
-| Randomness | `Randomness` or `Random` |
+| Clock | `Current time` |
+| Randomness | `Randomness` |
 | Filesystem operations | `Filesystem operations` or `Filesystem operations on "<path>"` |
 | External tools | `Run catalog tools` or `Run catalog tool "<id>"` |
 | Service calls | `Call <ServiceName> service` |
@@ -966,9 +1022,7 @@ These are recognized by the parser:
 Every day at 9am:
 Every Monday at 8am:
 Every 2 hours:
-Every hour:
 When an Order is created:
-When invoice is submitted:
 ```
 
 Current behavior: triggers are parsed and reported as metadata for tooling/linting.
@@ -986,8 +1040,8 @@ Methods:
 
 ```text
 calculate exposure using contract value and risk score:
-  total exposure equals contract value * risk score
-  respond with total exposure
+  Set total exposure to contract value times risk score
+  Return total exposure
 ```
 
 Private methods:
@@ -996,10 +1050,10 @@ Private methods:
 privately validate cap:
   cap is maximum allowed amount
   cap must be at most 1000000
-  respond with yes if cap <= 1000000
+  Return true
 ```
 
-Method blocks end with `respond with ...`.
+Use `Return` inside a method. It ends that call immediately. Only the program can use `Respond with` to finish the run.
 
 ## 6) Naming and Term Rules
 
@@ -1008,16 +1062,14 @@ Method blocks end with `respond with ...`.
   capitalized articles are kept.** Capitalization is the intent signal: a
   lowercase article is filler and is dropped, but any capitalization (`A`,
   `An`, `The`) marks the word as an intentional part of the name and preserves
-  it. So `Set the discount equal to X` assigns `discount` and `total for the
+  it. So `Set the discount to X` assigns `discount` and `total for the
   year` becomes `total_for_year`, while `Set exhibit A to 1` keeps `exhibit_a`
   and `Set The Hague to 1` keeps `the_hague`. A name that is *only* an article
   (`a` used alone) is left as-is, and a name written with explicit underscores
   is treated as a single token and is never touched: `the_white_house` stays
   `the_white_house`. To keep a lowercase article as a literal part of a name,
   either capitalize it or join it with an underscore.
-- In a `Set` statement, the filler between the target and the value is absorbed:
-  `Set the discount equal to X`, `Set the discount equals X`, and
-  `Set the discount to be X` all assign `discount`.
+- Use `Set the discount to X` to assign a value. Use `equals` to compare values.
 - **Strings are double-quoted only.** A single quote is never a string
   delimiter: apostrophes are ordinary English text (possessives,
   contractions), so `"the buyer's total"` needs no escaping and `'draft'` is
@@ -1035,7 +1087,6 @@ Method blocks end with `respond with ...`.
 - **Module values are read-only.** A `Set` target always folds to a local
   name, even when the owner is a `Use`d module: `Set math's pi to 5` binds a
   local `math_pi` and leaves the module's `math's pi` untouched.
-- For extracted variables, prefer explicit snake_case in `save as`.
 - Capitalized proper nouns should be defined in `definitions` or be known built-ins/services/models.
 
 Built-in terms include:
@@ -1047,31 +1098,17 @@ Built-in terms include:
 
 ## 7) Recommended Authoring Pattern
 
-1. `Load document`
-2. define key terms (`is`)
-3. require expected content (`Document must contain ...`)
-4. extract data (`Find ... and save as ...`)
-5. validate thresholds (`must be at least/at most`)
-6. optional `Print`, `Show`, `Write`, `Export`, or notifications
+Name the input, check the evidence, then return the result to the caller. A queue name in a response does not send a message.
 
 ## 8) Canonical Example
 
 ```text
-# Contract review rule
-
-Load document
-
-liability cap is maximum total liability amount
-termination notice is days required before termination
-
-Document must contain Liability Clause
-Document must contain Termination Clause
-
-Find liability cap and save as liability_cap
-Find termination notice and save as termination_days
-
-liability_cap must be at least 1000000
-termination_days must be at least 30
+Get invoice from the caller
+Require invoice has fields amount, status
+Require amount of invoice is present
+If status of invoice equals "approved":
+  Respond with amount of invoice
+Respond with "Review required"
 ```
 
 ## 9) Credentials and Environment
@@ -1121,13 +1158,13 @@ Add `--json` for machine-readable diagnostics.
 
 **Errors** stop compilation. In particular, bracket characters (`[` `]`) are not
 Devlish grammar and are rejected as hard errors in expression position, so a
-line like `line_items equals list of [1200, 450, 89]` fails with a message
+line like `Set line_items to list of [1200, 450, 89]` fails with a message
 pointing you to the `list of 1200, 450, 89` phrasing. (Brackets inside a quoted
 string are fine.)
 
 **Warnings** do not fail the lint (the file is still reported valid). Today the
 linter warns when an identifier is referenced but never bound by any assignment,
-`Ask`, import, loop variable, method parameter, defined term, or declared
+`Get name from the caller`, import, loop variable, method parameter, defined term, or declared
 `inputs:` entry (see the manifest section), which usually means a typo. Such a
 name would otherwise evaluate to `null` silently. In `--json` output each
 diagnostic carries a `severity` of `"warning"` (for these lint findings) or

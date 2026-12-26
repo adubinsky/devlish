@@ -70,11 +70,15 @@ Run an inline Devlish program:
 
 ```text
 When I run:
-  Find review status and save as review_status
-  If review_status is "approved"
-    Route invoice to approved_queue
+  Set review_status to review status of document
+  If review_status equals "approved"
+    Respond with:
+      queue: "approved_queue"
+      value: document
   Otherwise
-    Route invoice to manual_review_queue
+    Respond with:
+      queue: "manual_review_queue"
+      value: document
 ```
 
 ## Historical Then Steps

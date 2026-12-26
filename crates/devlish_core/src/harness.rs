@@ -49,10 +49,10 @@ fn generation_sources(program: &str, policy: &str) -> (String, String) {
     let program = serde_json::to_string(program).unwrap();
     let policy = serde_json::to_string(policy).unwrap();
     let workflow = format!(
-        "Permissions:\n  Call language models\n  Write files to {program}\n  Write files to {policy}\n\nAsk the model with prompt expecting json as draft\npayload equals draft\nRequire payload has fields program, policy\nartifact shape equals record with \"text\" as program and \"text\" as policy\nRequire payload matches shape artifact shape\nWrite program of payload to {program}\nWrite policy of payload to {policy}\nRespond with payload\n"
+        "Permissions:\n  Call language models\n  Write files to {program}\n  Write files to {policy}\n\nSend prompt to the model expecting JSON and save as draft\nSet payload to draft\nRequire payload has fields program, policy\nCreate a record named artifact shape:\n  program: \"text\"\n  policy: \"text\"\nRequire payload matches shape artifact shape\nOverwrite program of payload to file {program}\nOverwrite policy of payload to file {policy}\nRespond with payload\n"
     );
     let guard = format!(
-        "Rule:\n  id: harness.authoring\n  version: 1.0.0\n\nAsk \"Effect?\" as effect\nAsk \"Request?\" as request\nIf effect equals \"llm_complete\" or effect equals \"respond\":\n  Respond with record with true as allow and \"Harness authoring effect.\" as reason\nIf effect equals \"write_file\":\n  If path of request equals {program} or path of request equals {policy}:\n    Respond with record with true as allow and \"Harness artifact output.\" as reason\nRespond with record with false as allow and \"Outside harness authoring contract.\" as reason\n"
+        "Rule:\n  id: harness.authoring\n  version: 1.0.0\n\nGet effect from the caller with prompt \"Effect?\"\nGet request from the caller with prompt \"Request?\"\nIf effect equals \"llm_complete\" or effect equals \"respond\":\n  Respond with:\n    allow: true\n    reason: \"Harness authoring effect.\"\nIf effect equals \"write_file\":\n  If path of request equals {program} or path of request equals {policy}:\n    Respond with:\n      allow: true\n      reason: \"Harness artifact output.\"\nRespond with:\n  allow: false\n  reason: \"Outside harness authoring contract.\"\n"
     );
     (workflow, guard)
 }
@@ -133,7 +133,7 @@ fn harness_generate(args: Vec<String>) -> Result<(), String> {
     }
     let contract = fs::read_to_string(contract).map_err(|e| format!("contract: {e}"))?;
     let prompt = format!(
-        "Author a Devlish program and an independent deny-by-default effect policy for this contract. Return only a JSON object with string fields program and policy. Do not run the artifacts. Use only the documented language. Policy input variables are effect and request; respond with a record containing boolean allow and a fixed nonempty reason.\n\nCONTRACT:\n{contract}\n\nLANGUAGE REFERENCE:\n{}\n\nGRAMMAR:\n{}\n\nEFFECT POLICY:\n{}",
+        "Author a Devlish program and an independent deny-by-default effect policy for this contract. Return only a JSON object with string fields program and policy. Do not run the artifacts. Use only the documented language. Policy input variables are effect and request. Respond with a record containing boolean allow and a fixed nonempty reason.\n\nCONTRACT:\n{contract}\n\nLANGUAGE REFERENCE:\n{}\n\nGRAMMAR:\n{}\n\nEFFECT POLICY:\n{}",
         include_str!("../../../docs/LANGUAGE_REFERENCE.md"),
         include_str!("../../../docs/LANGUAGE_GRAMMAR.ebnf"),
         include_str!("../../../docs/EFFECT_POLICY.md"),
