@@ -1,6 +1,6 @@
 # Devlish workflow application plan
 
-Status: Current build priority, 2026-10-25. Jira epic [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280). This is step 1 in `docs/DOCUMENTATION.md`. `dvl_workflow` skills and numbered example programs stay paused until this server works. Language extensions still need an explicit discussion before they are added. Do not migrate `dvl_server` until the file mapping in step 6 is agreed.
+Status: Current build priority, 2026-10-26. Jira epic [DEVL-280](https://dealstar.atlassian.net/browse/DEVL-280). This is step 1 in `docs/DOCUMENTATION.md`. The framework contract and capability audit are in `docs/WORKFLOW_APPLICATION_CONTRACT.md`. The next code slice is `devlish check` for convention version 1. Generated `.dvl` templates, verified named routes, and the `dvl_server` move stay behind the approvals named in that contract. `dvl_workflow` skills and numbered example programs stay paused until this server works. Language extensions still need an explicit discussion before they are added. Do not migrate `dvl_server` until the file mapping in step 6 is agreed.
 
 Improve the existing `devlish new` command into a standard application generator. Organize applications by workflow feature, with shared startup, configuration and policy conventions. Use the existing `/Users/admin/code/dvl_server` application to prove the conventions; do not create another application to avoid its integration problems.
 

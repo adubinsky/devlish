@@ -31,7 +31,11 @@ impl EffectPolicy {
             .ok_or("effect policy requires a Rule with id and version")?;
         let identity = json!({"rule": rule, "artifact_sha256": sha256_hex(
             &serde_json::to_vec_pretty(&package).expect("JSON values serialize"))});
-        Ok(Self { package, identity, default_allow: false })
+        Ok(Self {
+            package,
+            identity,
+            default_allow: false,
+        })
     }
 
     /// Host assertion that the loaded bytes matched an independently supplied digest.
@@ -71,11 +75,16 @@ impl EffectPolicy {
         request: &Value,
         authority: &Value,
     ) -> Result<(bool, String), String> {
-        self.evaluate_decision(kind, request, authority).map(|(allow, reason, _)| (allow, reason))
+        self.evaluate_decision(kind, request, authority)
+            .map(|(allow, reason, _)| (allow, reason))
     }
 
-    fn evaluate_decision(&self, kind: &str, request: &Value, authority: &Value)
-        -> Result<(bool, String, &'static str), String> {
+    fn evaluate_decision(
+        &self,
+        kind: &str,
+        request: &Value,
+        authority: &Value,
+    ) -> Result<(bool, String, &'static str), String> {
         let mut vm = Vm::new(
             self.package.clone(),
             json!({"effect": kind, "request": request, "authority": authority}),
@@ -95,7 +104,12 @@ impl EffectPolicy {
                 "abstain" => (self.default_allow, "default_posture"),
                 _ => return Err("unknown policy decision".into()),
             },
-            _ => return Err("policy requires exactly one boolean allow or allow/deny/abstain decision".into()),
+            _ => {
+                return Err(
+                    "policy requires exactly one boolean allow or allow/deny/abstain decision"
+                        .into(),
+                )
+            }
         };
         let reason = response
             .get("reason")
@@ -220,7 +234,11 @@ impl<'a> PolicyHost<'a> {
             .as_mut()
             .is_none_or(|budget| budget.consume_attempt(kind));
         let (allow, reason, origin) = if !budget_allows {
-            (false, "Effect attempt budget is exhausted.".to_string(), "effect_budget")
+            (
+                false,
+                "Effect attempt budget is exhausted.".to_string(),
+                "effect_budget",
+            )
         } else if self
             .allowed_effects
             .as_ref()
@@ -234,7 +252,13 @@ impl<'a> PolicyHost<'a> {
         } else {
             self.policy
                 .evaluate_decision(kind, &request, &Value::Null)
-                .unwrap_or_else(|error| (false, format!("policy evaluation failed: {error}"), "evaluation_error"))
+                .unwrap_or_else(|error| {
+                    (
+                        false,
+                        format!("policy evaluation failed: {error}"),
+                        "evaluation_error",
+                    )
+                })
         };
         let mut decision = json!({"type": "effect_decision", "effect_id": id,
             "effect": kind, "request_sha256": digest(&request),

@@ -216,7 +216,8 @@ fn inspect(bytes: &[u8]) -> Result<Layout, String> {
 
 #[cfg(test)]
 mod tests {
-    const CONTAINMENT: &[u8] = include_bytes!("../../../examples/tool_execution_authority/containment.json");
+    const CONTAINMENT: &[u8] =
+        include_bytes!("../../../examples/tool_execution_authority/containment.json");
     use super::*;
     fn put16(b: &mut [u8], off: usize, value: u16) {
         b[off..off + 2].copy_from_slice(&value.to_le_bytes());
@@ -543,9 +544,10 @@ _start:
             .unwrap();
             // Exactly these policy bytes were included in the verified synthetic
             // release above. This fixture does not assert real build provenance.
-            let mut authorization_policy =
-                devlish_vm::policy::EffectPolicy::new(serde_json::from_slice(&policy_bytes).unwrap())
-                    .unwrap();
+            let mut authorization_policy = devlish_vm::policy::EffectPolicy::new(
+                serde_json::from_slice(&policy_bytes).unwrap(),
+            )
+            .unwrap();
             authorization_policy.set_file_digest(sha256(&policy_bytes));
             Self {
                 dir,
@@ -610,7 +612,8 @@ _start:
             .select("public-grep", &arguments, 150)
             .unwrap();
         let token = store.reserve("tenant", "session", 1, &selected).unwrap();
-        let bytes = std::fs::read(directory.join(format!("{}.jsonl", token.operation_id()))).unwrap();
+        let bytes =
+            std::fs::read(directory.join(format!("{}.jsonl", token.operation_id()))).unwrap();
         let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(record["binding"]["tool_sha256"], selected.tool_sha256());
         assert_eq!(
@@ -653,8 +656,14 @@ _start:
             use std::os::fd::AsFd;
             use std::os::unix::fs::FileExt;
             let prepared = prepared.unwrap();
-            assert_eq!(prepared.containment().sha256(), prepared.selection().containment_sha256());
-            assert_eq!(prepared.containment().profile(), devlish_audit::tool_containment::PROFILE);
+            assert_eq!(
+                prepared.containment().sha256(),
+                prepared.selection().containment_sha256()
+            );
+            assert_eq!(
+                prepared.containment().profile(),
+                devlish_audit::tool_containment::PROFILE
+            );
             std::fs::write(fixture.dir.join("tool"), b"substitution").unwrap();
             assert_eq!(prepared.selection().arguments(), &["--public-only"]);
             assert_eq!(
@@ -1037,7 +1046,11 @@ finish:
                 assert!(
                     !fixture
                         .authorization_policy
-                        .evaluate_with_authority("continue_initial_tool_exec", &proposed, &authority)
+                        .evaluate_with_authority(
+                            "continue_initial_tool_exec",
+                            &proposed,
+                            &authority
+                        )
                         .unwrap()
                         .0
                 );
@@ -1091,8 +1104,10 @@ finish:
             assert_eq!(records[2]["exit_code"], 37);
             assert_eq!(recorded.capture().stdout(), b"public build output\n");
             assert_eq!(devlish_audit::sha256(&bytes), recorded.evidence_sha256());
-            let report = prepared.selection().verify_launch_reservation(
-                &bytes, recorded.evidence_sha256()).unwrap();
+            let report = prepared
+                .selection()
+                .verify_launch_reservation(&bytes, recorded.evidence_sha256())
+                .unwrap();
             assert_eq!(report["reservation_recorded_completed"], true);
             assert_eq!(report["recorded_completion"]["recorded_exit_code"], 37);
             assert_eq!(report["output_disclosure_authorized"], false);
@@ -1115,9 +1130,11 @@ finish:
     fn prepared_tool_rejects_containment_substitution_before_opening_image() {
         let fixture = CatalogFixture::new(b"synthetic image");
         std::fs::remove_file(fixture.dir.join("tool")).unwrap();
-        let selection = fixture.catalog.select("public-grep", &["--public-only".into()], 150).unwrap();
+        let selection = fixture
+            .catalog
+            .select("public-grep", &["--public-only".into()], 150)
+            .unwrap();
         let error = PreparedCatalogTool::load(selection, b"forged containment").unwrap_err();
         assert!(error.contains("selected signed artifact"), "{error}");
     }
-
 }

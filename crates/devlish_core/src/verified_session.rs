@@ -239,6 +239,17 @@ impl VerifiedSession {
         &self.program_path
     }
 
+    /// Bind a caller's selected rule to the admitted snapshot before dispatch.
+    pub fn require_source_hash(&self, expected: &str) -> Result<(), String> {
+        if expected.len() != 64
+            || !expected.bytes().all(|c| c.is_ascii_hexdigit())
+            || self.program.get("source_hash").and_then(Value::as_str) != Some(expected)
+        {
+            return Err("admitted program does not match the requested source".into());
+        }
+        Ok(())
+    }
+
     /// An immutable copy of the already approved model route for the host adapter.
     pub fn model_route(&self) -> Option<devlish_llm::governed::ApprovedModel> {
         self.llm_route.clone()

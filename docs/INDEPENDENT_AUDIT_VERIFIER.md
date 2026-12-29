@@ -442,6 +442,14 @@ Without this environment variable, existing development commands still work.
 }
 ```
 
+For sensitive inputs, use `--input-stdin` to read one JSON value through
+standard input. Close the stream after writing. The limit is 1 MiB. Supplying
+`--input` at the same time fails. The optional `--expect-source-sha256`
+argument compares a caller's expected digest with the admitted program's
+`source_hash` before any host effect. Use the compiler's source closure hash
+for programs with imports. The check supplements signature and policy checks.
+A mismatch can occur after admission advances the rollback floor.
+
 Paths resolve beside the profile. Add mappings for every other manifest
 artifact. The runtime mapping is always replaced with the current executable's
 path, so a caller cannot offer a different signed file in its place. Program

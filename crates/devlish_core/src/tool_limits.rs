@@ -34,7 +34,9 @@ pub unsafe fn restrict_child() -> Result<(), &'static str> {
             if unsafe { libc::getrlimit(*resource, limit) } != 0 {
                 return Err("cannot inspect inherited tool resource limit");
             }
-            let bound = (*ceiling as libc::rlim_t).min(limit.rlim_cur).min(limit.rlim_max);
+            let bound = (*ceiling as libc::rlim_t)
+                .min(limit.rlim_cur)
+                .min(limit.rlim_max);
             limit.rlim_cur = bound;
             limit.rlim_max = bound;
         }

@@ -1685,3 +1685,66 @@ fn catalog_tool_effect_is_not_admitted_without_a_qualified_native_launcher() {
     assert!(!f.run().status.success());
     f.assert_no_dispatch();
 }
+
+#[test]
+fn verified_input_and_source_binding_fail_closed() {
+    let f = Fixture::new();
+    let options = [
+        "run-verified",
+        "--session-id",
+        "check",
+        "--policy-log",
+        "run.jsonl",
+    ];
+    for extra in [
+        &["--input-stdin", "--input", "{}"][..],
+        &["--expect-source-sha256", ""][..],
+        &["--expect-source-sha256", &"0".repeat(64)][..],
+    ] {
+        let output = f.command(&[&options[..], extra].concat());
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        f.assert_no_dispatch();
+    }
+}
+
+#[test]
+fn verified_stdin_matches_the_requested_snapshot() {
+    use std::{io::Write, process::Stdio};
+    let mut f = Fixture::new();
+    replace_compiled(
+        &mut f,
+        "program",
+        "Get note from the caller with prompt \"Note?\"\nRespond with note",
+    );
+    let program: Value = serde_json::from_slice(&fs::read(f.dir.join("program")).unwrap()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_devlish-core"))
+        .current_dir(&f.dir)
+        .env("DEVLISH_VERIFIED_PROFILE", f.dir.join("profile.json"))
+        .args([
+            "run-verified",
+            "--session-id",
+            "stdin-test",
+            "--policy-log",
+            "run.jsonl",
+            "--input-stdin",
+            "--expect-source-sha256",
+            program["source_hash"].as_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"note":"synthetic"}"#)
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+        json!("synthetic")
+    );
+}
