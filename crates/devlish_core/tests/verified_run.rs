@@ -2339,6 +2339,10 @@ if test "$(basename "$PWD")" = DEMO-11 && test $(wc -l < runs) -gt 1; then exec 
         let source = PathBuf::from(desk).join("workflows/worker");
         f.manifest["policy_id"] = json!("polaris.worker_policy");
         f.requirements["policy_id"] = json!("polaris.worker_policy");
+        f.profile["admission_state"] = json!("worker-admission.json");
+        devlish_audit::admission::initialize(
+            &root.join("worker-admission.json"), &bytes(&f.requirements)
+        ).unwrap();
         replace_compiled(&mut f, "policy", &fs::read_to_string(source.join("policy.dvl")).unwrap());
         replace_compiled(&mut f, "program", &fs::read_to_string(source.join("workflow.dvl")).unwrap());
     } else {
