@@ -13,6 +13,8 @@ use subtle::ConstantTimeEq;
 use tiny_http::{Header, Method, Request, Response, Server};
 
 #[cfg(unix)]
+pub(super) mod worker;
+#[cfg(unix)]
 mod workflow_state;
 
 const MAX_BODY: usize = 65_536;
@@ -205,6 +207,10 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             return workflow_state::handle(request, state, directory);
         }
     }
+    #[cfg(unix)]
+    if request.method() == &Method::Get && request.url().starts_with("/v1/workers/") {
+        return worker::status(request, &state.logs);
+    }
     if request.method() != &Method::Post || request.url() != "/v1/run" {
         return reply(
             request,
@@ -274,6 +280,18 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
         }
     };
     let mut host = super::NativeHost::new(credentials, None);
+    #[cfg(unix)]
+    if let Some(route) = admitted.worker_route() {
+        if command.expected_release_sha256.is_none() {
+            return reply(request, 412, json!({"error":"pin worker release"}));
+        }
+        host.worker = Some(worker::Binding {
+            route,
+            logs: state.logs.clone(),
+            id: command.session_id.clone(),
+            release: admitted.release_sha256().to_owned(),
+        });
+    }
     host.verified_model_route = Some(admitted.model_route());
     host.response_buffer = Some(ResponseBuffer::new());
     let result = admitted.execute(input, &log, &mut host);

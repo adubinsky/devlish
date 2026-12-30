@@ -1542,6 +1542,8 @@ struct NativeHost {
     llm_model: Option<String>,
     // Outer Some means verified mode; inner None must never fall back to user config.
     #[cfg(feature = "native")]
+    #[cfg(unix)]
+    worker: Option<verified_serve::worker::Binding>,
     verified_model_route: Option<Option<devlish_llm::governed::ApprovedModel>>,
     #[cfg(feature = "native")]
     response_buffer: Option<verified_serve::ResponseBuffer>,
@@ -1566,6 +1568,8 @@ impl NativeHost {
             llm_provider: None,
             llm_model: None,
             #[cfg(feature = "native")]
+            #[cfg(unix)]
+            worker: None,
             verified_model_route: None,
             #[cfg(feature = "native")]
             response_buffer: None,
@@ -2976,6 +2980,10 @@ impl HostEffects for NativeHost {
     }
 
     fn call_service(&mut self, request: &Value) -> Result<Value, String> {
+        #[cfg(unix)]
+        if let Some(binding) = &self.worker {
+            return binding.call(request);
+        }
         // Native host cannot make outbound service calls.
         // Return the request as-is so the caller can see what was attempted.
         let service = request
