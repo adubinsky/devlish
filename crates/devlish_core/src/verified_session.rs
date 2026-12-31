@@ -270,7 +270,7 @@ impl VerifiedSession {
             release.admit(&state)?
         };
         Ok(Self {
-            binding,
+            binding: binding.clone(),
             record: SessionRecord::default(),
             workspace: controls.workspace,
             _admission: admission,
@@ -291,6 +291,7 @@ impl VerifiedSession {
                 "operator_requirements_sha256":sha256(&requirements_bytes), "operator_profile_sha256":sha256(&profile_bytes),
                 "evaluated_at":now, "sequence":manifest.sequence,"session_id":session,
                 "release_id":manifest.release_id,"application_name":manifest.workflow,
+                "skill_binding": binding,
                 "runtime_file_sha256":runtime.sha256,
             "permissions_sha256":sha256(&permissions_bytes),"catalog_sha256":sha256(&catalog_bytes),"containment_sha256":sha256(&containment_bytes),
             "instruction_limit":controls.instruction_limit,"allowed_effects":controls.allowed_effects,
@@ -405,7 +406,12 @@ impl VerifiedSession {
         let run = run.with_dispatch_guard(guard);
         // _admission remains owned through execution and final durable recording.
         let completion = run.run(host, &mut log).map_err(|e| e.to_string())?;
-        // GovernedRun returns only after syncing its terminal record.
+        // No success, workspace files or workflow commit without a durable terminal.
+        if completion.attempted_effects != log.effects {
+            return Err("effect count differs from policy log".into());
+        }
+        log.verify_completion(&self.log_context, completion.paused)?;
+
         self.record
             .0
             .set(json!({

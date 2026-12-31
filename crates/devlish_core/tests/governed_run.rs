@@ -78,7 +78,8 @@ impl PolicyRecorder for Recorder {
 
 #[test]
 fn unicode_concatenation_response_remains_governed_and_recorded() {
-    let source = "html equals \"界🙂\" plus \" · Items: \" plus count of list of 1, 2\nRespond with html";
+    let source =
+        "html equals \"界🙂\" plus \" · Items: \" plus count of list of 1, 2\nRespond with html";
     for (allow, effects, approved) in [
         (true, vec!["respond"], true),
         (false, vec!["respond"], false),
@@ -448,6 +449,7 @@ fn errors_and_checkpoint_contents_are_withheld() {
     assert_eq!(
         result,
         Completion {
+            attempted_effects: 0,
             response_emitted: false,
             paused: true
         }
@@ -559,4 +561,61 @@ fn caught_host_failure_cannot_refund_effect_budget() {
     assert_eq!(decisions.len(), 2);
     assert_eq!(decisions[0]["allow"], true);
     assert_eq!(decisions[1]["allow"], false);
+}
+
+#[test]
+fn every_recording_boundary_stops_the_two_effect_run() {
+    let source = "Permissions:\n  Read files from \"/inbox/\"\nRead CSV from \"/inbox/invoices.csv\" as rows\nRespond with rows";
+    for fail in 0..=5 {
+        let mut host = Host {
+            csv: Some("a\n1".into()),
+            ..Host::default()
+        };
+        let mut recorder = Recorder {
+            fail_at: Some(fail),
+            ..Default::default()
+        };
+        let outcome =
+            run(source, true, &["read_file", "respond"], 1000).run(&mut host, &mut recorder);
+        assert_eq!(recorder.values.len(), fail);
+        assert_eq!(
+            host.reads.len() + host.responses.len(),
+            ((fail + 1) / 2).min(2)
+        );
+        if fail == 5 {
+            assert!(outcome.is_ok());
+        } else {
+            assert_eq!(outcome, Err(RunError::Recording));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn vanished_replaced_or_damaged_log_stays_poisoned() {
+    use devlish_core::policy_log::PolicyLog;
+    use std::fs;
+    for attack in ["unlink", "replace", "truncate", "link"] {
+        let dir = std::env::temp_dir().join(format!("log-guard-{}-{attack}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("run");
+        let mut log = PolicyLog::create(&path, &json!({}), &json!({}), &json!({})).unwrap();
+        match attack {
+            "unlink" => fs::remove_file(&path).unwrap(),
+            "replace" => {
+                fs::rename(&path, dir.join("old")).unwrap();
+                fs::copy(dir.join("old"), &path).unwrap();
+            }
+            "truncate" => fs::write(&path, b"").unwrap(),
+            _ => fs::hard_link(&path, dir.join("alias")).unwrap(),
+        }
+        let mut host = Host::default();
+        assert_eq!(
+            run("Respond with 1", true, &["respond"], 1000).run(&mut host, &mut log),
+            Err(RunError::Recording)
+        );
+        assert!(host.responses.is_empty());
+        assert!(log.record(&json!({"type":"policy_run_finished"})).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

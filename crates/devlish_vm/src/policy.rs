@@ -192,8 +192,12 @@ impl<'a> PolicyHost<'a> {
         self
     }
 
+    pub fn attempted_effects(&self) -> u64 {
+        self.next_id
+    }
+
     pub fn recording_failed(&self) -> bool {
-        self.recording_failed
+        self.recording_failed || self.inner.recording_failed()
     }
 
     fn persist(&mut self, record: Value) -> Result<(), String> {
@@ -288,6 +292,9 @@ impl<'a> PolicyHost<'a> {
 }
 
 impl HostEffects for PolicyHost<'_> {
+    fn recording_failed(&self) -> bool {
+        self.recording_failed || self.inner.recording_failed()
+    }
     // Runtime diagnostics and audit plumbing are not model-invoked tools.
     fn emit_event(&mut self, event: &Value) {
         self.inner.emit_event(event);
@@ -296,7 +303,9 @@ impl HostEffects for PolicyHost<'_> {
         if self.recording_failed {
             return Err("policy recording failed".into());
         }
-        self.inner.audit_record(record)
+        let result = self.inner.audit_record(record);
+        self.recording_failed |= result.is_err();
+        result
     }
     // Credentials stay inside the underlying host; never expose them to policy.
     fn write_file(&mut self, request: &Value) -> Result<(), String> {

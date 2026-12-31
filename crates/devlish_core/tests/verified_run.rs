@@ -1925,7 +1925,10 @@ fn named_application_install_launch_and_upgrade() {
     let token_file = fresh.join("credentials/DEVLISH_SERVE_TOKEN");
     let token = fs::read(&token_file).unwrap();
     assert_eq!(token.len(), 64);
-    assert_eq!(fs::metadata(&token_file).unwrap().permissions().mode() & 0o077, 0);
+    assert_eq!(
+        fs::metadata(&token_file).unwrap().permissions().mode() & 0o077,
+        0
+    );
     let pinned = fs::read(fresh.join("admission.json")).unwrap();
     assert!(provision().status.success());
     assert_eq!(fs::read(&token_file).unwrap(), token);
@@ -2029,7 +2032,10 @@ fn named_application_install_launch_and_upgrade() {
     assert_eq!(fs::read(&token_file).unwrap(), token);
     fs::write(f.dir.join("requirements.json"), bytes(&f.requirements)).unwrap();
     assert!(!provision().status.success());
-    assert_eq!(fs::read(fresh.join("requirements.json")).unwrap(), bytes(&renewed));
+    assert_eq!(
+        fs::read(fresh.join("requirements.json")).unwrap(),
+        bytes(&renewed)
+    );
     fs::remove_file(fresh.join("admission.json")).unwrap();
     fs::write(f.dir.join("requirements.json"), bytes(&renewed)).unwrap();
     assert!(!provision().status.success());
@@ -2392,6 +2398,30 @@ fn skill_binding_requires_installed_provenance_and_preserves_prior_evidence() {
         workspace_file("baseline", "summary.json")
     );
     let first_log = fs::read(&log).unwrap();
+    let lines: Vec<Value> = std::str::from_utf8(&first_log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let binding = &lines[0]["record"]["verified_release"];
+    assert_eq!(binding["skill_binding"], old);
+    let head = first["record"]["terminal_sha256"].as_str().unwrap();
+    let check =
+        |data: &[u8]| devlish_audit::receipt::check_completed_session(data, binding, head, false);
+    check(&first_log).unwrap();
+    // Exhaustively omit each start, decision, outcome and terminal in the real run.
+    assert_eq!(lines.len(), 12);
+    for index in 0..lines.len() {
+        let mut omitted = lines.clone();
+        omitted.remove(index);
+        let data = omitted.iter().map(|r| format!("{r}\n")).collect::<String>();
+        assert!(check(data.as_bytes()).is_err(), "omission {index}");
+    }
+    let mut wrong = binding.clone();
+    wrong["skill_binding"]["revision"] = json!(999);
+    assert!(
+        devlish_audit::receipt::check_completed_session(&first_log, &wrong, head, false).is_err()
+    );
     f.manifest["sequence"] = json!(6);
     f.manifest["release_id"] = json!("fixture-upgrade");
     f.save();
