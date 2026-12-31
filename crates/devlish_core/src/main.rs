@@ -1563,6 +1563,8 @@ fn authorize_http_request(
     request
 }
 
+mod countdown;
+
 struct NativeHost {
     local_tools: Option<devlish_core::local_tools::LocalTools>,
     credentials: CredentialStore,
@@ -3008,8 +3010,14 @@ impl HostEffects for NativeHost {
     }
 
     fn call_service(&mut self, request: &Value) -> Result<Value, String> {
-        // Native host cannot make outbound service calls.
-        // Return the request as-is so the caller can see what was attempted.
+        if request == &json!({"service":"countdown","action":"search","arguments":{"query":"random_short"}}) {
+            let source = self.credentials.verified_source.as_ref()
+                .ok_or("Countdown requires a verified session")?;
+            let token = source.resolve("COUNTDOWN_CODEX_TOKEN")
+                .or_else(|| source.resolve("COUNTDOWN_API_TOKEN"))
+                .ok_or("Configure a Countdown bearer token for the verified host")?;
+            return countdown::random_short(&token, source.resolve("COUNTDOWN_WORKSPACE").as_deref());
+        }
         let service = request
             .get("service")
             .and_then(Value::as_str)

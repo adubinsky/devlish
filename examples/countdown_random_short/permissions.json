@@ -1,0 +1,1 @@
+{"format":"devlish-runtime-permissions","format_version":1,"allowed_effects":["call_service","respond"],"instruction_limit":10000,"effect_budget":{"total":2,"per_effect":{"call_service":1,"respond":1}}}

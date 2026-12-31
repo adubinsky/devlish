@@ -1,0 +1,19 @@
+Rule:
+  id: countdown.random_short
+  version: 1.0.0
+
+Ask "Which effect?" as effect
+Ask "Which request?" as request
+If effect equals "call_service":
+  args equals record with "random_short" as query
+  approved equals record with "countdown" as service and "search" as action and args as arguments
+  If request equals approved:
+    Respond with record with true as allow and "Read one random short." as reason
+If effect equals "respond":
+  row equals value of request
+  shape equals record with "number" as id and "text" as title and "text" as link and "text" as writing_mode
+  If row matches shape shape:
+    If writing_mode of row equals "short":
+      If count of keys of row equals 9:
+        Respond with record with true as allow and "Return the short selected by the approved workflow." as reason
+Respond with record with false as allow and "Outside the short picker." as reason

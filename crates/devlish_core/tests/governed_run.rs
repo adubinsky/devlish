@@ -448,6 +448,7 @@ fn errors_and_checkpoint_contents_are_withheld() {
     assert_eq!(
         result,
         Completion {
+            attempted_effects: 0,
             response_emitted: false,
             paused: true
         }
