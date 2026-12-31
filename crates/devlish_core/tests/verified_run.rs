@@ -964,10 +964,28 @@ impl VerifiedServer {
         Self::start_with_credentials(f, None)
     }
     fn start_with_credentials(f: &Fixture, credentials: Option<&std::path::Path>) -> Self {
+        Self::start_inner(f, credentials, None)
+    }
+    fn start_inner(
+        f: &Fixture,
+        credentials: Option<&std::path::Path>,
+        workflows: Option<&std::path::Path>,
+    ) -> Self {
+        Self::start_limited(f, credentials, workflows, None)
+    }
+
+    fn start_limited(
+        f: &Fixture,
+        credentials: Option<&std::path::Path>,
+        workflows: Option<&std::path::Path>,
+        limit: Option<libc::rlim_t>,
+    ) -> Self {
         use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
         let logs = f.dir.join("http-logs");
-        fs::create_dir(&logs).unwrap();
-        fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+        if !logs.exists() {
+            fs::create_dir(&logs).unwrap();
+            fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let mut command = Command::new(env!("CARGO_BIN_EXE_devlish-core"));
         command
             .env("DEVLISH_VERIFIED_PROFILE", f.dir.join("profile.json"))
@@ -978,10 +996,32 @@ impl VerifiedServer {
             .arg(logs)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(directory) = workflows {
+            command.arg("--workflow-state-dir").arg(directory);
+        }
         if let Some(directory) = credentials {
             command
                 .env("DEVLISH_CREDENTIALS_DIR", directory)
                 .env("DEVLISH_SERVE_TOKEN", "b".repeat(64));
+        }
+        if let Some(cap) = limit {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: only the child is affected. Use async-signal-safe calls
+            // before exec. Return EFBIG to the writer instead of killing it.
+            unsafe {
+                command.pre_exec(move || {
+                    let lim = libc::rlimit {
+                        rlim_cur: cap,
+                        rlim_max: cap,
+                    };
+                    if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                        || libc::setrlimit(libc::RLIMIT_FSIZE, &lim) != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
         }
         let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -1472,7 +1512,9 @@ fn required_builder_statements_reject_opaque_evidence_before_native_dispatch() {
 fn require_synthetic_builder(f: &mut Fixture) {
     let generated = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
     let builder = Ed25519KeyPair::from_pkcs8(generated.as_ref()).unwrap();
-    f.manifest["commit"] = json!("a".repeat(40));
+    if f.manifest["commit"] == "test-commit" {
+        f.manifest["commit"] = json!("a".repeat(40));
+    }
     f.requirements["commit"] = f.manifest["commit"].clone();
     let inputs = json!({"workflow":"synthetic-build","build_definition_sha256":sha256(b"definition"),"dependencies_sha256":sha256(b"dependencies"),"builder_image_sha256":sha256(b"image"),"options_sha256":sha256(b"options")});
     f.requirements["build_requirements"] =
@@ -1747,4 +1789,950 @@ fn verified_stdin_matches_the_requested_snapshot() {
         serde_json::from_slice::<Value>(&result.stdout).unwrap(),
         json!("synthetic")
     );
+}
+
+#[cfg(unix)]
+fn workflow_directory(f: &Fixture) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f.dir.join("workflows");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflows_record_state_across_restart_and_reject_stale_events() {
+    let mut f = Fixture::new();
+    replace_compiled(
+        &mut f,
+        "program",
+        r#"Ask "Workflow ID?" as workflow_id
+Ask "State?" as state
+Ask "Event?" as event
+If kind of event is "reject":
+  Respond with record with false as commit and "rejected" as reason
+If state is nil:
+  state equals record with workflow_id as name and 0 as counter
+Set counter of state to counter of state plus 1
+Respond with record with true as commit and state as state"#,
+    );
+    let dir = workflow_directory(&f);
+    let path = "/v1/workflows/TEST-1";
+    let advance = |server: &VerifiedServer, revision, session, kind| {
+        server.request(
+            "POST",
+            path,
+            true,
+            &json!({"expected_revision":revision,"session_id":session,"event":{"kind":kind}})
+                .to_string(),
+        )
+    };
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(server.request("GET", path, false, "").0, 401);
+    assert_eq!(server.request("GET", path, true, "").0, 404);
+    assert_eq!(
+        server.request("GET", "/v1/workflows/bad.id", true, "").0,
+        400
+    );
+    let (status, initial) = advance(&server, 0, "workflow-first", "advance");
+    assert_eq!(status, 200, "{initial}");
+    assert_eq!(initial["revision"], 1);
+    assert_eq!(
+        server.request("GET", "/v1/workflows/test-1", true, "").0,
+        404
+    );
+    assert_eq!(initial["state"], json!({"name":"TEST-1","counter":1}));
+    drop(server);
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server.request("GET", path, true, ""),
+        (200, initial.clone())
+    );
+    assert_eq!(advance(&server, 0, "workflow-stale", "advance").0, 409);
+    assert_eq!(advance(&server, 1, "workflow-first", "advance").0, 409);
+    assert_eq!(advance(&server, 1, "workflow-rejected", "reject").0, 422);
+    assert_eq!(server.request("GET", path, true, ""), (200, initial));
+    let (status, next) = advance(&server, 1, "workflow-next", "advance");
+    assert_eq!(status, 200, "{next}");
+    assert_eq!(next["revision"], 2);
+    assert_eq!(next["state"]["counter"], 2);
+    assert!(f.dir.join("http-logs/workflow-next.jsonl").is_file());
+    assert!(f.dir.join("http-logs/workflow-rejected.jsonl").is_file());
+    assert!(!f.dir.join("http-logs/workflow-stale.jsonl").exists());
+    drop(server);
+
+    f.manifest["sequence"] = json!(6);
+    replace_compiled(
+        &mut f,
+        "program",
+        "Respond with record with false as commit",
+    );
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(advance(&server, 2, "different-release", "advance").0, 409);
+    assert!(!f.dir.join("http-logs/different-release.jsonl").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflows_refuse_releases_that_can_dispatch_other_effects() {
+    let mut f = Fixture::new();
+    replace_json(
+        &mut f,
+        "permissions",
+        json!({"format":"devlish-runtime-permissions","format_version":1,
+            "allowed_effects":["respond","clock_now"],"instruction_limit":10000}),
+    );
+    replace_json(
+        &mut f,
+        "tool-catalog",
+        json!({"format":"devlish-tool-catalog","format_version":1,
+            "host_effects":["respond","clock_now"]}),
+    );
+    let dir = workflow_directory(&f);
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/v1/workflows/TEST-1",
+                true,
+                r#"{"expected_revision":0,"session_id":"rejected","event":{}}"#,
+            )
+            .0,
+        403,
+    );
+    assert!(!f.dir.join("http-logs/rejected.jsonl").exists());
+    assert_eq!(
+        server.request("GET", "/v1/workflows/TEST-1", true, "").0,
+        404,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_workflow_can_reconcile_a_policy_log_without_a_state_commit() {
+    let mut f = Fixture::new();
+    replace_compiled(
+        &mut f,
+        "program",
+        "state equals record with true as recorded\nRespond with record with true as commit and state as state",
+    );
+    let dir = workflow_directory(&f);
+    let staging_path = dir.join(format!("{}.pending", sha256(b"TEST-1")));
+    fs::create_dir(&staging_path).unwrap();
+    let path = "/v1/workflows/TEST-1";
+    let event =
+        |session| json!({"expected_revision":0,"session_id":session,"event":{}}).to_string();
+
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request("POST", path, true, &event("failed-commit"))
+            .0,
+        503,
+    );
+    assert!(f.dir.join("http-logs/failed-commit.jsonl").is_file());
+    assert_eq!(server.request("GET", path, true, "").0, 404);
+    drop(server);
+
+    fs::remove_dir(staging_path).unwrap();
+    let server = VerifiedServer::start_inner(&f, None, Some(&dir));
+    assert_eq!(
+        server
+            .request("POST", path, true, &event("failed-commit"))
+            .0,
+        409,
+    );
+    let (status, result) = server.request("POST", path, true, &event("retried-commit"));
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["revision"], 1);
+    assert_eq!(result["state"], json!({"recorded":true}));
+}
+
+#[cfg(unix)]
+#[test]
+fn named_application_install_launch_and_upgrade() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let mut f = Fixture::new();
+    let target = match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "macos") => "aarch64-apple-darwin",
+        ("x86_64", "macos") => "x86_64-apple-darwin",
+        ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+        _ => return,
+    };
+    f.manifest["target"] = json!(target);
+    f.requirements["target"] = json!(target);
+    f.save();
+    let deployment = f.dir.join("deployment");
+    let bundle = f.dir.join("bundle");
+    let artifacts = bundle.join("artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    fs::create_dir(&deployment).unwrap();
+    fs::set_permissions(&deployment, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in ["trust.json", "requirements.json"] {
+        fs::copy(f.dir.join(name), deployment.join(name)).unwrap();
+    }
+    devlish_audit::admission::initialize(
+        &deployment.join("admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    for a in f.manifest["artifacts"].as_array().unwrap() {
+        let id = a["id"].as_str().unwrap();
+        let src = if id == "runtime" {
+            PathBuf::from(env!("CARGO_BIN_EXE_devlish-core"))
+        } else {
+            f.dir.join(id)
+        };
+        fs::copy(src, artifacts.join(id)).unwrap();
+    }
+    let copy_metadata = || {
+        for name in ["manifest.json", "signature.json"] {
+            fs::copy(f.dir.join(name), bundle.join(name)).unwrap();
+        }
+    };
+    copy_metadata();
+    // An authenticated distribution can provision a new private deployment.
+    let fresh = f.dir.join("First Launch");
+    let provision = || {
+        Command::new(env!("CARGO_BIN_EXE_devlish-core"))
+            .arg("install-application")
+            .arg(&bundle)
+            .arg("--deployment")
+            .arg(&fresh)
+            .arg("--provision-from")
+            .arg(&f.dir)
+            .output()
+            .unwrap()
+    };
+    fs::write(bundle.join("signature.json"), b"{}").unwrap();
+    assert!(!provision().status.success());
+    assert!(!fresh.exists());
+    copy_metadata();
+    assert!(provision().status.success());
+    let token_file = fresh.join("credentials/DEVLISH_SERVE_TOKEN");
+    let token = fs::read(&token_file).unwrap();
+    assert_eq!(token.len(), 64);
+    assert_eq!(
+        fs::metadata(&token_file).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let pinned = fs::read(fresh.join("admission.json")).unwrap();
+    assert!(provision().status.success());
+    assert_eq!(fs::read(&token_file).unwrap(), token);
+    assert_eq!(fs::read(fresh.join("admission.json")).unwrap(), pinned);
+    let trusted = fs::read(f.dir.join("trust.json")).unwrap();
+    fs::write(f.dir.join("trust.json"), b"{}").unwrap();
+    assert!(!provision().status.success());
+    assert_eq!(fs::read(fresh.join("trust.json")).unwrap(), trusted);
+    fs::write(f.dir.join("trust.json"), trusted).unwrap();
+    let installer = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_devlish-core"))
+            .arg("install-application")
+            .arg(&bundle)
+            .arg("--deployment")
+            .arg(&deployment)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let launch = |args: &[&str]| {
+        Command::new(deployment.join("devlish-commands/test-release"))
+            .env("DEVLISH_VERIFIED_PROFILE", "/invalid")
+            .env("PATH", "/invalid")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for id in ["program", "policy", "tool-catalog", "runtime"] {
+        let path = artifacts.join(id);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"wrong").unwrap();
+        assert!(!installer(&[]).status.success(), "{id}");
+        fs::write(path, original).unwrap();
+    }
+    symlink(f.dir.join("policy"), artifacts.join("extra")).unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::remove_file(artifacts.join("extra")).unwrap();
+    fs::remove_file(artifacts.join("policy")).unwrap();
+    symlink(f.dir.join("policy"), artifacts.join("policy")).unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::remove_file(artifacts.join("policy")).unwrap();
+    fs::copy(f.dir.join("policy"), artifacts.join("policy")).unwrap();
+    assert!(!deployment.join("current").exists());
+    let original_sig = fs::read(bundle.join("signature.json")).unwrap();
+    fs::write(bundle.join("signature.json"), b"{}").unwrap();
+    assert!(!installer(&[]).status.success());
+    fs::write(bundle.join("signature.json"), original_sig).unwrap();
+    for (field, value) in [
+        ("environment", json!("wrong")),
+        ("target", json!("wrong")),
+        ("authorized_release_keys", json!(["another-signer"])),
+        ("revocations_valid_until", json!(1)),
+        (
+            "revoked_manifest_sha256",
+            json!([sha256(&fs::read(bundle.join("manifest.json")).unwrap())]),
+        ),
+    ] {
+        let mut altered = f.requirements.clone();
+        altered[field] = value;
+        fs::write(deployment.join("requirements.json"), bytes(&altered)).unwrap();
+        assert!(!installer(&[]).status.success(), "{field}");
+    }
+    fs::write(deployment.join("requirements.json"), bytes(&f.requirements)).unwrap();
+    assert!(!deployment.join("current").exists());
+    let output = installer(&[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!installer(&[]).status.success());
+    let result = launch(&["--input", "{}"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("verified success"));
+    assert!(!launch(&["--input", "{}", "--profile", "weaker"])
+        .status
+        .success());
+    // A logging path collision must stop a run before it can respond.
+    fs::rename(deployment.join("logs"), deployment.join("saved-logs")).unwrap();
+    fs::write(deployment.join("logs"), b"occupied").unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+    fs::remove_file(deployment.join("logs")).unwrap();
+    fs::rename(deployment.join("saved-logs"), deployment.join("logs")).unwrap();
+    let pointer = deployment.join("current");
+    let first = fs::read_to_string(&pointer).unwrap();
+    let prev_manifest = fs::read(bundle.join("manifest.json")).unwrap();
+    let prev_sig = fs::read(bundle.join("signature.json")).unwrap();
+    f.manifest["sequence"] = json!(6);
+    f.save();
+    for name in ["manifest.json", "signature.json"] {
+        fs::copy(f.dir.join(name), bundle.join(name)).unwrap();
+    }
+    let mut renewed = f.requirements.clone();
+    renewed["minimum_sequence"] = json!(6);
+    fs::write(f.dir.join("requirements.json"), bytes(&renewed)).unwrap();
+    assert!(provision().status.success());
+    assert_eq!(fs::read(&token_file).unwrap(), token);
+    fs::write(f.dir.join("requirements.json"), bytes(&f.requirements)).unwrap();
+    assert!(!provision().status.success());
+    assert_eq!(
+        fs::read(fresh.join("requirements.json")).unwrap(),
+        bytes(&renewed)
+    );
+    fs::remove_file(fresh.join("admission.json")).unwrap();
+    fs::write(f.dir.join("requirements.json"), bytes(&renewed)).unwrap();
+    assert!(!provision().status.success());
+    assert!(!fresh.join("admission.json").exists());
+    let update = installer(&["--update"]);
+    assert!(
+        update.status.success(),
+        "{}",
+        String::from_utf8_lossy(&update.stderr)
+    );
+    let latest = fs::read_to_string(&pointer).unwrap();
+    assert_ne!(latest, first);
+    // Model interruption after advancing the persistent floor but before publishing current.
+    fs::write(&pointer, &first).unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+    assert!(installer(&["--update"]).status.success());
+    assert_eq!(fs::read_to_string(&pointer).unwrap(), latest);
+    fs::write(bundle.join("manifest.json"), prev_manifest).unwrap();
+    fs::write(bundle.join("signature.json"), prev_sig).unwrap();
+    assert!(!installer(&["--update"]).status.success());
+    assert_eq!(fs::read_to_string(&pointer).unwrap(), latest);
+    fs::write(&pointer, first).unwrap();
+    assert!(!launch(&["--input", "{}"]).status.success());
+}
+
+// Exact DEVL-273 source lines and limits from the DEVL-283 mapping. Compile
+// only inside the existing signed test fixture, with no operator credentials.
+fn workspace_fixture(writes: u64) -> Fixture {
+    let mut f = Fixture::new();
+    let source: Value =
+        serde_json::from_str(include_str!("fixtures/completeness/source.json")).unwrap();
+    let mapping: Value = serde_json::from_str(include_str!(
+        "../../../docs/skill-contract/check-document-completeness.json"
+    ))
+    .unwrap();
+    let file = |name: &str| {
+        let text: String = source[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            sha256(text.as_bytes()),
+            mapping["source"]["files_sha256"][name]
+        );
+        text
+    };
+    let policy = json!("controller.document_completeness");
+    f.manifest["policy_id"] = policy.clone();
+    f.requirements["policy_id"] = policy;
+    f.profile["admission_state"] = json!("workspace-admission.json");
+    devlish_audit::admission::initialize(
+        &f.dir.join("workspace-admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    replace_compiled(&mut f, "program", &file("app.dvl"));
+    replace_compiled(&mut f, "policy", &file("policy.dvl"));
+    let mut permissions: Value = serde_json::from_str(&file("limits.json")).unwrap();
+    permissions["format"] = json!("devlish-runtime-permissions");
+    permissions["format_version"] = json!(1);
+    permissions["allowed_effects"] = json!(["read_file", "write_file", "respond"]);
+    permissions["effect_budget"]["per_effect"]["write_file"] = json!(writes);
+    replace_json(
+        &mut f,
+        "tool-catalog",
+        json!({"format":"devlish-tool-catalog","format_version":1,"host_effects":permissions["allowed_effects"]}),
+    );
+    replace_json(&mut f, "permissions", permissions);
+    replace_json(
+        &mut f,
+        "containment",
+        json!({"format":"devlish-containment-profile","format_version":1,"mode":"check-document-completeness-v1"}),
+    );
+    f
+}
+fn workspace_file(case: &str, name: &str) -> String {
+    fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/completeness")
+            .join(case)
+            .join(name),
+    )
+    .unwrap()
+}
+fn workspace_body(case: &str) -> String {
+    let mut input = json!({});
+    for name in ["requirements.json", "inventory.json"] {
+        input[name] = serde_json::from_str(&workspace_file(case, name)).unwrap();
+    }
+    json!({"session_id":case,"input":input}).to_string()
+}
+
+#[test]
+fn workspace_signed_runs_return_only_their_own_validated_files() {
+    std::thread::scope(|scope| {
+        for case in ["baseline", "changed"] {
+            scope.spawn(move || {
+                let f = workspace_fixture(2);
+                let server = VerifiedServer::start(&f);
+                let body = workspace_body(case);
+                let (status, response) = server.request("POST", "/v1/run", true, &body);
+                assert_eq!(status, 200, "{response}");
+                assert_eq!(response["responses"], json!([]));
+                assert_eq!(response["outputs"].as_object().unwrap().len(), 2);
+                for name in ["summary.json", "report.html"] {
+                    let artifact = &response["outputs"][name];
+                    let text = artifact["content"].as_str().unwrap();
+                    assert_eq!(artifact["sha256"], sha256(text.as_bytes()));
+                    assert_eq!(artifact["bytes"], text.len());
+                    assert_eq!(text, workspace_file(case, name));
+                }
+                assert_eq!(server.request("POST", "/v1/run", true, &body).0, 409);
+                let duplicate = body.replace(case, "duplicate").replace(
+                    "\"inventory.json\":",
+                    "\"inventory.json\":{},\"inventory.json\":",
+                );
+                let (status, error) = server.request("POST", "/v1/run", true, &duplicate);
+                assert_eq!(status, 422);
+                assert!(error.get("outputs").is_none());
+            });
+        }
+    });
+}
+
+#[test]
+fn workspace_budget_denial_after_first_write_discards_all_files() {
+    let f = workspace_fixture(1);
+    let body: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let output = f.command(&[
+        "run-verified",
+        "--policy-log",
+        "run.jsonl",
+        "--session-id",
+        "failure",
+        "--input",
+        &body["input"].to_string(),
+    ]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let log = fs::read_to_string(f.dir.join("run.jsonl")).unwrap();
+    let records: Vec<Value> = log
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap()["record"].clone())
+        .collect();
+    let writes: Vec<_> = records
+        .iter()
+        .filter(|r| r["effect"] == "write_file")
+        .collect();
+    assert_eq!(writes.len(), 3);
+    assert_eq!(writes[0]["allow"], true);
+    assert_eq!(writes[1]["outcome"]["status"], "succeeded");
+    assert_eq!(writes[2]["allow"], false);
+    assert!(!log.contains("inventory.json"));
+}
+
+#[test]
+fn workspace_requires_signed_controls_and_a_fresh_log() {
+    let mut f = workspace_fixture(2);
+    let body: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let input = body["input"].to_string();
+    let run = || {
+        f.command(&[
+            "run-verified",
+            "--policy-log",
+            "run.jsonl",
+            "--session-id",
+            "protected",
+            "--input",
+            &input,
+        ])
+    };
+    let out = run();
+    assert!(out.status.success());
+    let results: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        results["outputs"]["report.html"]["content"],
+        workspace_file("baseline", "report.html")
+    );
+    let log = fs::read(f.dir.join("run.jsonl")).unwrap();
+    let retry = run();
+    assert!(!retry.status.success() && retry.stdout.is_empty());
+    assert_eq!(log, fs::read(f.dir.join("run.jsonl")).unwrap());
+    let mut permissions: Value =
+        serde_json::from_slice(&fs::read(f.dir.join("permissions")).unwrap()).unwrap();
+    permissions["allowed_effects"] = json!(["read_file", "respond"]);
+    permissions["effect_budget"]["per_effect"]
+        .as_object_mut()
+        .unwrap()
+        .remove("write_file");
+    replace_json(&mut f, "permissions", permissions);
+    let denied = f.command(&[
+        "run-verified",
+        "--policy-log",
+        "other.jsonl",
+        "--session-id",
+        "denied",
+        "--input",
+        &input,
+    ]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(!f.dir.join("other.jsonl").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_workspace_result_matches_synced_policy_records() {
+    let f = workspace_fixture(2);
+    let server = VerifiedServer::start(&f);
+    let mut command: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    let log = f.dir.join("http-logs/baseline.jsonl");
+    for (pin, status) in [
+        (Value::Null, 400),
+        (json!("bad"), 400),
+        (json!("0".repeat(64)), 412),
+    ] {
+        command["expected_release_sha256"] = pin;
+        let (code, body) = server.request("POST", "/v1/run", true, &command.to_string());
+        assert_eq!(code, status);
+        assert!(body.get("record").is_none() && !log.exists());
+    }
+    let release = sha256(&fs::read(f.dir.join("manifest.json")).unwrap());
+    command["expected_release_sha256"] = json!(release);
+    let (status, body) = server.request("POST", "/v1/run", true, &command.to_string());
+    assert_eq!(status, 200, "{body}");
+    let r = &body["record"];
+    let lines: Vec<Value> = fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let start = &lines[0]["record"];
+    assert_eq!(r["session_id"], "baseline");
+    assert_eq!(r["version"], 1);
+    assert_eq!(r["release_sha256"], release);
+    assert_eq!(r["policy_sha256"], start["policy"]["verified_file_sha256"]);
+    assert_eq!(r["input_sha256"], start["input_sha256"]);
+    assert_eq!(r["request_input_sha256"], sha256(&bytes(&command["input"])));
+    assert_eq!(r["terminal_sha256"], lines.last().unwrap()["record_sha256"]);
+    assert_eq!(r["effect_attempts"], 5);
+    assert_eq!(r["outcome"], "completed");
+    assert_eq!(r["execution_origin_verified"], false);
+    for name in ["summary.json", "report.html"] {
+        assert_eq!(
+            r["output_sha256"][name],
+            sha256(workspace_file("baseline", name).as_bytes())
+        );
+    }
+    assert!(!r.to_string().contains("room:"));
+    assert!(!r.to_string().contains("/workspace"));
+}
+
+#[cfg(unix)]
+#[test]
+fn pinned_session_returns_no_record_on_incomplete_execution() {
+    let f = workspace_fixture(1);
+    let server = VerifiedServer::start(&f);
+    let mut command: Value = serde_json::from_str(&workspace_body("changed")).unwrap();
+    command["expected_release_sha256"] =
+        json!(sha256(&fs::read(f.dir.join("manifest.json")).unwrap()));
+    let send = || server.request("POST", "/v1/run", true, &command.to_string());
+    for expected in [422, 409] {
+        let (code, body) = send();
+        assert_eq!(code, expected);
+        for field in ["record", "responses", "outputs"] {
+            assert!(body.get(field).is_none());
+        }
+    }
+}
+
+fn skill_fixture() -> Fixture {
+    let mut f = workspace_fixture(2);
+    let mapping = include_bytes!("../../../docs/skill-contract/check-document-completeness.json");
+    let contract: Value = serde_json::from_slice(mapping).unwrap();
+    for doc in [&mut f.requirements, &mut f.manifest] {
+        doc["workflow"] = contract["catalog"]["id"].clone();
+        doc["repository"] = contract["source"]["repository"].clone();
+        doc["commit"] = contract["source"]["commit"].clone();
+    }
+    f.profile["admission_state"] = json!("skill-admission.json");
+    devlish_audit::admission::initialize(
+        &f.dir.join("skill-admission.json"),
+        &bytes(&f.requirements),
+    )
+    .unwrap();
+    replace_json(
+        &mut f,
+        "source-closure",
+        json!({
+            "format":"devlish-skill-source-v1", "mapping_sha256":sha256(mapping),
+            "input_sha256":sha256(include_bytes!("../../../docs/skill-contract/input.schema.json")),
+            "output_sha256":sha256(include_bytes!("../../../docs/skill-contract/output.schema.json")),
+            "files_sha256":contract["source"]["files_sha256"],
+            "catalog_sha256":contract["catalog"]["file_sha256"]
+        }),
+    );
+    require_synthetic_builder(&mut f);
+    f
+}
+
+fn install_skill(f: &Fixture) {
+    let mut req = f.requirements.clone();
+    req["evaluated_at"] = json!(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs());
+    let read = |name: &str| fs::read(f.dir.join(name)).unwrap();
+    let release = devlish_audit::release::verify_release(
+        &read("manifest.json"),
+        &read("signature.json"),
+        &read("trust.json"),
+        &bytes(&req),
+        |id| {
+            if id == "runtime" {
+                Ok(fs::read(env!("CARGO_BIN_EXE_devlish-core")).unwrap())
+            } else {
+                Ok(read(id))
+            }
+        },
+    )
+    .unwrap();
+    release.admit(&f.dir.join("skill-admission.json")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_binding_requires_installed_provenance_and_preserves_prior_evidence() {
+    let mut f = skill_fixture();
+    let original = fs::read(f.dir.join("skill-admission.json")).unwrap();
+    assert!(
+        devlish_core::verified_session::VerifiedSession::lookup_skill(&f.dir.join("profile.json"))
+            .is_err()
+    );
+    assert_eq!(
+        original,
+        fs::read(f.dir.join("skill-admission.json")).unwrap()
+    );
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let lookup = || server.request("GET", "/v1/skill-binding", true, "");
+    assert_eq!(server.request("GET", "/v1/skill-binding", false, "").0, 401);
+    let (code, old) = lookup();
+    assert_eq!(code, 200, "{old}");
+    assert_eq!(old["release"], sha256(&bytes(&f.manifest)));
+    let send = |cmd: &Value| server.request("POST", "/v1/run", true, &cmd.to_string());
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = old["release"].clone();
+    assert_eq!(send(&cmd).0, 412);
+    cmd["expected_skill_fingerprint"] = json!("0".repeat(64));
+    assert_eq!(send(&cmd).0, 412);
+    cmd["expected_skill_fingerprint"] = old["fingerprint"].clone();
+    let log = f.dir.join("http-logs/baseline.jsonl");
+    assert!(!log.exists());
+    let (code, first) = send(&cmd);
+    assert_eq!(code, 200, "{first}");
+    assert_eq!(first["record"]["release_sha256"], old["release"]);
+    assert_eq!(
+        first["outputs"]["summary.json"]["content"],
+        workspace_file("baseline", "summary.json")
+    );
+    let first_log = fs::read(&log).unwrap();
+    let lines: Vec<Value> = std::str::from_utf8(&first_log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let binding = &lines[0]["record"]["verified_release"];
+    assert_eq!(binding["skill_binding"], old);
+    let head = first["record"]["terminal_sha256"].as_str().unwrap();
+    let check =
+        |data: &[u8]| devlish_audit::receipt::check_completed_session(data, binding, head, false);
+    check(&first_log).unwrap();
+    // Exhaustively omit each start, decision, outcome and terminal in the real run.
+    assert_eq!(lines.len(), 12);
+    for index in 0..lines.len() {
+        let mut omitted = lines.clone();
+        omitted.remove(index);
+        let data = omitted.iter().map(|r| format!("{r}\n")).collect::<String>();
+        assert!(check(data.as_bytes()).is_err(), "omission {index}");
+    }
+    // Check gaps even when the remaining records form a consistent chain.
+    // The trusted head comes from the original receipt, never from the file.
+    let rebuild = |records: &[Value]| {
+        let mut prev = String::new();
+        let mut data = Vec::new();
+        for (i, record) in records.iter().enumerate() {
+            let mut body = json!({"sequence":i,"previous_sha256":prev,"record":record});
+            prev = sha256(&bytes(&body));
+            body["record_sha256"] = json!(prev);
+            serde_json::to_writer(&mut data, &body).unwrap();
+            data.push(b'\n');
+        }
+        (data, prev)
+    };
+    let records: Vec<_> = lines.iter().map(|l| l["record"].clone()).collect();
+    let (control, digest) = rebuild(&records);
+    assert_eq!(digest, head);
+    check(&control).unwrap();
+    for i in 0..5 {
+        let mut shortened = records.clone();
+        shortened.drain(1 + i * 2..3 + i * 2);
+        for (index, action) in shortened[1..9].iter_mut().enumerate() {
+            action["effect_id"] = json!(index / 2 + 1);
+        }
+        assert!(check(&rebuild(&shortened).0).is_err(), "lost pair {i}");
+
+        // Structural faults must fail even if given a matching recomputed head.
+        for defect in [
+            "missing outcome",
+            "missing decision",
+            "duplicate",
+            "wrong action",
+            "denied",
+        ] {
+            let mut changed = records.clone();
+            let d = 1 + 2 * i;
+            match defect {
+                "missing outcome" => {
+                    changed.remove(d + 1);
+                }
+                "missing decision" => {
+                    changed.remove(d);
+                }
+                "duplicate" => changed.insert(d, records[d].clone()),
+                "wrong action" => changed[d + 1]["effect"] = json!("other"),
+                _ => changed[d]["allow"] = json!(false),
+            }
+            let (log, rewritten) = rebuild(&changed);
+            assert!(
+                devlish_audit::receipt::check_completed_session(&log, binding, &rewritten, false)
+                    .is_err(),
+                "accepted {defect} at {i}"
+            );
+        }
+    }
+    let mut wrong = binding.clone();
+    wrong["skill_binding"]["revision"] = json!(999);
+    assert!(
+        devlish_audit::receipt::check_completed_session(&first_log, &wrong, head, false).is_err()
+    );
+    f.manifest["sequence"] = json!(6);
+    f.manifest["release_id"] = json!("fixture-upgrade");
+    f.save();
+    assert_eq!(lookup().0, 409);
+    install_skill(&f);
+    let (code, next) = lookup();
+    assert_eq!(code, 200);
+    assert_ne!(next["release"], old["release"]);
+    cmd["session_id"] = json!("after");
+    assert_eq!(send(&cmd).0, 412);
+    assert!(!f.dir.join("http-logs/after.jsonl").exists());
+    cmd["expected_release_sha256"] = next["release"].clone();
+    let (code, second) = send(&cmd);
+    assert_eq!(code, 200);
+    assert_eq!(second["record"]["release_sha256"], next["release"]);
+    assert_eq!(fs::read(log).unwrap(), first_log);
+    assert_ne!(first["session_id"], second["session_id"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_binding_rejects_revocation_expiry_untrusted_build_and_changed_source_before_dispatch() {
+    let mut f = skill_fixture();
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let lookup = || server.request("GET", "/v1/skill-binding", true, "");
+    let (code, proof) = lookup();
+    assert_eq!(code, 200);
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = proof["release"].clone();
+    cmd["expected_skill_fingerprint"] = proof["fingerprint"].clone();
+    let logs = f.dir.join("http-logs");
+    let blocked = || {
+        assert_eq!(lookup().0, 409);
+        assert_eq!(
+            server.request("POST", "/v1/run", true, &cmd.to_string()).0,
+            503
+        );
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 0);
+    };
+    let req = f.requirements.clone();
+    f.requirements["revoked_manifest_sha256"] = json!([proof["release"]]);
+    f.save();
+    blocked();
+    f.requirements = req.clone();
+    f.requirements
+        .as_object_mut()
+        .unwrap()
+        .remove("build_requirements");
+    f.save();
+    blocked();
+    f.requirements = req;
+    let end = f.manifest["valid_until"].clone();
+    f.manifest["valid_until"] = json!(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 1
+    );
+    f.save();
+    blocked();
+    f.manifest["valid_until"] = end;
+    f.save();
+    assert_eq!(lookup().0, 200);
+    fs::write(f.dir.join("source-closure"), b"modified").unwrap();
+    blocked();
+    // Even two valid signatures over an unrelated closure cannot bind this revision.
+    f.manifest["sequence"] = json!(6);
+    f.manifest["artifacts"].as_array_mut().unwrap().pop();
+    f.profile["artifacts"].as_array_mut().unwrap().pop();
+    let mut trust: Value =
+        serde_json::from_slice(&fs::read(f.dir.join("trust.json")).unwrap()).unwrap();
+    trust["keys"].as_array_mut().unwrap().pop();
+    fs::write(f.dir.join("trust.json"), bytes(&trust)).unwrap();
+    replace_json(&mut f, "source-closure", json!({"format":"changed"}));
+    require_synthetic_builder(&mut f);
+    install_skill(&f);
+    blocked();
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "Requires a built Polaris checkout, Playwright and Chrome"]
+fn skill_binding_polaris_integration() {
+    let root = std::env::var_os("POLARIS_TEST_ROOT")
+        .expect("Set POLARIS_TEST_ROOT to the reviewed Polaris checkout");
+    let f = skill_fixture();
+    install_skill(&f);
+    let server = VerifiedServer::start(&f);
+    let ctx = json!({"release":sha256(&bytes(&f.manifest)), "port":server.url.rsplit(':').next().unwrap().parse::<u16>().unwrap(),
+        "dir":PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/completeness")});
+    let result = Command::new("node")
+        .current_dir(root)
+        .args(["--test", "tests/skill-result.browser.cjs"])
+        .env("POLARIS_TEST_FIXTURE", ctx.to_string())
+        .status()
+        .unwrap();
+    assert!(result.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn checklist_partial_log_write_never_publishes_a_result() {
+    let f = skill_fixture();
+    install_skill(&f);
+    let logs = f.dir.join("http-logs");
+    let server = VerifiedServer::start(&f);
+    let (status, proof) = server.request("GET", "/v1/skill-binding", true, "");
+    assert_eq!(status, 200);
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = proof["release"].clone();
+    cmd["expected_skill_fingerprint"] = proof["fingerprint"].clone();
+    let send =
+        |s: &VerifiedServer, cmd: &Value| s.request("POST", "/v1/run", true, &cmd.to_string());
+    let (status, reply) = send(&server, &cmd);
+    assert_eq!(status, 200);
+    assert_eq!(reply["record"]["effect_attempts"], 5);
+    let baseline = fs::read(logs.join("baseline.jsonl")).unwrap();
+    let lines: Vec<_> = baseline.split_inclusive(|b| *b == b'\n').collect();
+    assert_eq!(lines.len(), 12);
+    let expected = [
+        "read_file",
+        "read_file",
+        "write_file",
+        "write_file",
+        "respond",
+    ];
+    for (i, name) in expected.iter().enumerate() {
+        for (j, kind) in ["effect_decision", "effect_outcome"].iter().enumerate() {
+            let envelope: Value = serde_json::from_slice(lines[1 + i * 2 + j]).unwrap();
+            let r = &envelope["record"];
+            assert_eq!(r["type"], *kind);
+            assert_eq!(r["effect"], *name);
+            assert_eq!(r["effect_id"], i + 1);
+            if j == 0 {
+                assert_eq!(r["allow"], true);
+            } else {
+                assert_eq!(r["outcome"]["status"], "succeeded");
+            }
+        }
+    }
+    // Same-length IDs keep record boundaries aligned with the control run.
+    let mut offset = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let id = format!("fault-{i:02}");
+        cmd["session_id"] = json!(id);
+        let cap = offset + line.len() / 2;
+        let limited = VerifiedServer::start_limited(&f, None, None, Some(cap as libc::rlim_t));
+        let (status, error) = send(&limited, &cmd);
+        assert!(status >= 400, "published success at record {i}");
+        for key in ["record", "outputs", "responses"] {
+            assert!(error.get(key).is_none(), "leaked {key} at record {i}");
+        }
+        assert_ne!(error["success"], true);
+        let path = logs.join(format!("{id}.jsonl"));
+        let partial = fs::read(&path).unwrap();
+        assert_eq!(partial.len(), cap, "missed write fault at record {i}");
+        assert_eq!(partial.iter().filter(|b| **b == b'\n').count(), i);
+        // An unrestricted service cannot reuse a session with a partial log.
+        assert_eq!(send(&server, &cmd).0, 409);
+        assert_eq!(fs::read(path).unwrap(), partial);
+        offset += line.len();
+    }
+    cmd["session_id"] = json!("recovery");
+    assert_eq!(send(&server, &cmd).0, 200);
+    assert_eq!(fs::read(logs.join("baseline.jsonl")).unwrap(), baseline);
 }

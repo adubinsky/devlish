@@ -1,0 +1,29 @@
+{
+  "evidence": [
+    {
+      "doc_type": "commissioning",
+      "review_state": "complete",
+      "source_ref": "new:1",
+      "target_id": "West",
+      "title": "Commissioning <final>"
+    },
+    {
+      "doc_type": "commissioning",
+      "review_state": "partial",
+      "source_ref": "new:2",
+      "target_id": "West",
+      "title": "Earlier & partial"
+    },
+    {
+      "doc_type": "insurance",
+      "review_state": "unknown",
+      "source_ref": "new:3",
+      "target_id": "P2",
+      "title": "Pending review"
+    }
+  ],
+  "reviewed_targets": [
+    "P2",
+    "West"
+  ]
+}

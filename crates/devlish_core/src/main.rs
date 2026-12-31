@@ -9,6 +9,8 @@ use std::io::{Read as IoRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(unix)]
+mod installed_application;
 mod harness;
 mod prompt;
 mod reports;
@@ -72,7 +74,16 @@ fn push_existing_path(paths: &mut Vec<String>, path: PathBuf) {
 }
 
 fn main() -> ExitCode {
-    match run(env::args().skip(1).collect()) {
+    let args = env::args().skip(1).collect();
+    #[cfg(unix)]
+    let result = match installed_application::entrypoint() {
+        Ok(Some((deployment, name))) => installed_application::launch(&deployment, &name, args),
+        Ok(None) => run(args),
+        Err(error) => Err(error),
+    };
+    #[cfg(not(unix))]
+    let result = run(args);
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -105,6 +116,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
 
     match args[0].as_str() {
+        #[cfg(unix)]
+        "keychain" => installed_application::keychain_command(&args[1..]),
+        #[cfg(unix)]
+        "pack-application" => installed_application::pack(&args[1..]),
+        #[cfg(unix)]
+        "install-application" => installed_application::install(&args[1..]),
         "--help" | "-h" | "help" => {
             print_help();
             Ok(())
@@ -145,6 +162,40 @@ fn run(args: Vec<String>) -> Result<(), String> {
         #[cfg(not(feature = "native"))]
         "serve-verified" => Err("verified service requires the native feature".into()),
         "disassemble" => run_disassemble(args),
+        "check" if args.get(1).map(String::as_str) == Some("--skill-contract") => {
+            let usage = "Usage: devlish check --skill-contract DIR [--source DIR] [--inputs DIR [--outputs DIR]]";
+            let root = args.get(2).ok_or(usage)?;
+            let (mut source, mut inputs, mut outputs) = (None, None, None);
+            for pair in args[3..].chunks(2) {
+                let slot = match pair[0].as_str() {
+                    "--source" => &mut source,
+                    "--inputs" => &mut inputs,
+                    "--outputs" => &mut outputs,
+                    _ => return Err(usage.into()),
+                };
+                if slot.replace(Path::new(pair.get(1).ok_or(usage)?)).is_some() {
+                    return Err(usage.into());
+                }
+            }
+            let checked = devlish_core::application_check::completeness::check(
+                Path::new(root),
+                source,
+                inputs,
+                outputs,
+            )?;
+            println!("{checked}");
+            Ok(())
+        }
+        "check" => {
+            let root = match &args[1..] {
+                [] => ".",
+                [path] if !path.starts_with('-') => path,
+                _ => return Err("Usage: devlish check [directory]".into()),
+            };
+            devlish_core::application_check::check(Path::new(root))?;
+            println!("Valid convention-v1 application");
+            Ok(())
+        }
         "validate" => run_validate(args),
         "lint" => run_lint(args),
         "evidence" => run_evidence(args),
@@ -178,6 +229,8 @@ fn print_help() {
 
 Usage:
   devlish                      Open the interactive model prompt
+  devlish check --skill-contract DIR [--source DIR] [--inputs DIR [--outputs DIR]]
+  devlish check [directory]     Check a convention-v1 application without executing it
   devlish --run FILE            Execute a Devlish workflow (-r)
   devlish describe FILE         Show the skill manual without running it
   devlish --server              Start the long-lived HTTP service (-s)
@@ -1365,6 +1418,9 @@ devlish-core run examples/sample.dvl --input '{{\"contract\": {{\"text\": \"liab
 
 - `devlish-core compile <file>` - Compile to bytecode
 - `devlish-core run <file>` - Run a Devlish script
+- `devlish-core keychain enroll SERVICE KEY_ID` - Enroll a macOS publisher key (make macos-publisher)
+- `devlish-core pack-application ARTIFACTS --manifest FILE --keychain SERVICE KEY_ID --trust FILE --requirements FILE (--check | --output DIR)` - Check or sign a release on macOS
+- `devlish-core install-application BUNDLE --deployment PRIVATE_DIR [--update | --provision-from TRUSTED_OPERATOR_DIRECTORY]` - Install a signed application on a supported Unix host
 - `devlish-core validate <file>` - Validate syntax
 - `devlish-core disassemble <file>` - Inspect bytecode
 - `devlish-core help` - Show all commands

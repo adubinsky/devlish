@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 /// Approved response values go only to the caller's trusted `HostEffects::respond`.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Completion {
+    #[serde(skip)]
+    pub attempted_effects: u64,
     pub response_emitted: bool,
     pub paused: bool,
 }
@@ -131,10 +133,12 @@ impl GovernedRun {
         if guarded.recording_failed() {
             return Err(RunError::Recording);
         }
+        let attempted_effects = guarded.attempted_effects();
         drop(guarded);
         let (result_value, completion) = match result {
             Ok(value) => {
                 let completion = Completion {
+                    attempted_effects,
                     response_emitted: value["responded"].as_bool().unwrap_or(false),
                     paused: value["is_checkpoint"].as_bool().unwrap_or(false),
                 };

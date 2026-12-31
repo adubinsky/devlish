@@ -1,4 +1,6 @@
 //! Shared signed-release admission and governed session execution.
+mod skill_binding;
+mod workspace;
 use devlish_audit::{
     read_bounded,
     release::{verify_release, Manifest, Role},
@@ -10,6 +12,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -44,6 +47,9 @@ struct LocalArtifact {
 /// the durable rollback lock. Construction requires independently trusted
 /// operator configuration; this type does not authenticate remote clients.
 pub struct VerifiedSession {
+    binding: Option<Value>,
+    record: SessionRecord,
+    workspace: bool,
     program: Value,
     policy: EffectPolicy,
     log_context: Value,
@@ -57,11 +63,60 @@ pub struct VerifiedSession {
     expires_at: u64,
     _admission: devlish_audit::admission::AdmissionGuard,
 }
+/// Read-only projection of a synced execution record. This is neither a
+/// signed receipt nor proof that a workspace result passed validation.
+#[derive(Clone, Default)]
+pub struct SessionRecord(Arc<OnceLock<Value>>);
+impl SessionRecord {
+    pub fn get(&self) -> Option<&Value> {
+        self.0.get()
+    }
+}
+
 impl VerifiedSession {
+    pub fn record(&self) -> SessionRecord {
+        self.record.clone()
+    }
+
+    pub fn release_sha256(&self) -> &str {
+        self.log_context["release_manifest_sha256"]
+            .as_str()
+            .expect("admission binds the manifest")
+    }
+
     /// Profile and all referenced trust/state paths must be operator-controlled.
     /// Session IDs are correlation identifiers, not authenticated identities.
     /// Errors are operator diagnostics; do not forward them verbatim to clients.
     pub fn admit(path: &Path, session: &str, evidence: bool) -> Result<Self, String> {
+        Self::open(path, session, evidence, false)
+    }
+
+    /// Read-only admission. Never return the session to a lookup caller.
+    pub fn lookup_skill(path: &Path) -> Result<Value, String> {
+        Self::open(path, "binding-lookup", false, true)?
+            .binding
+            .ok_or_else(|| "no verified binding".into())
+    }
+
+    /// A skill request must never advance a different service's admission floor.
+    pub fn admit_skill(path: &Path, session: &str) -> Result<Self, String> {
+        let admitted = Self::open(path, session, false, true)?;
+        if admitted.binding.is_none() {
+            return Err("no skill binding".into());
+        }
+        Ok(admitted)
+    }
+
+    pub fn skill_fingerprint(&self) -> Option<&str> {
+        self.binding.as_ref()?.get("fingerprint")?.as_str()
+    }
+
+    fn open(
+        path: &Path,
+        session: &str,
+        evidence: bool,
+        require_installed: bool,
+    ) -> Result<Self, String> {
         if session.is_empty()
             || session.len() > 128
             || !session
@@ -180,6 +235,9 @@ impl VerifiedSession {
             .remove(&profile.containment_id)
             .ok_or("missing containment snapshot")?;
         let controls = Controls::parse(&permissions_bytes, &catalog_bytes, &containment_bytes)?;
+        if controls.workspace && evidence {
+            return Err("workspace evidence capture is disabled".into());
+        }
         let policy_bytes = retained
             .remove(&profile.policy_id)
             .ok_or("missing verified policy snapshot")?;
@@ -204,8 +262,17 @@ impl VerifiedSession {
             .iter()
             .find(|a| a.id == profile.runtime_id)
             .ok_or("missing runtime")?;
-        let admission = release.admit(&base.join(&profile.admission_state))?;
+        let binding = skill_binding::verify(&manifest, &release, controls.workspace)?;
+        let state = base.join(&profile.admission_state);
+        let admission = if require_installed || binding.is_some() {
+            release.require_current(&state)?
+        } else {
+            release.admit(&state)?
+        };
         Ok(Self {
+            binding: binding.clone(),
+            record: SessionRecord::default(),
+            workspace: controls.workspace,
             _admission: admission,
             program_path: paths
                 .remove(&profile.program_id)
@@ -223,6 +290,8 @@ impl VerifiedSession {
                 "release_manifest_sha256":sha256(&manifest_bytes), "requirements_sha256":release.requirements_sha256,
                 "operator_requirements_sha256":sha256(&requirements_bytes), "operator_profile_sha256":sha256(&profile_bytes),
                 "evaluated_at":now, "sequence":manifest.sequence,"session_id":session,
+                "release_id":manifest.release_id,"application_name":manifest.workflow,
+                "skill_binding": binding,
                 "runtime_file_sha256":runtime.sha256,
             "permissions_sha256":sha256(&permissions_bytes),"catalog_sha256":sha256(&catalog_bytes),"containment_sha256":sha256(&containment_bytes),
             "instruction_limit":controls.instruction_limit,"allowed_effects":controls.allowed_effects,
@@ -255,6 +324,18 @@ impl VerifiedSession {
         self.llm_route.clone()
     }
 
+    /// Reducer workflows can be retried after a lost state commit because their
+    /// signed permissions allow only a response to the server's private sink.
+    pub fn response_only_release(&self) -> Option<&str> {
+        if self.workspace
+            || self.allowed_effects.len() != 1
+            || !self.allowed_effects.contains("respond")
+        {
+            return None;
+        }
+        self.log_context["release_manifest_sha256"].as_str()
+    }
+
     /// Consume the session, create its bound log, and execute through the shared
     /// guard. The caller must provide protected host adapters and log storage.
     /// Responses go through the approved host sink; no private VM envelope returns.
@@ -264,6 +345,37 @@ impl VerifiedSession {
         log_path: &Path,
         host: &mut dyn devlish_vm::HostEffects,
     ) -> Result<crate::governed_run::Completion, String> {
+        if self.workspace {
+            return Err("release requires private workspace".into());
+        }
+        self.run_bound(input, log_path, host)
+            .map(|(completion, _)| completion)
+    }
+
+    pub fn requires_workspace(&self) -> bool {
+        self.workspace
+    }
+
+    /// Keep the original JSON until duplicate fields and size have been checked.
+    pub fn execute_workspace(self, raw: &[u8], log_path: &Path) -> Result<Value, String> {
+        if !self.workspace {
+            return Err("release has no private workspace".into());
+        }
+        let mut host = workspace::Workspace::stage(raw)?;
+        let input = serde_json::from_slice(raw).map_err(|_| "invalid workspace input")?;
+        let (completion, failed) = self.run_bound(input, log_path, &mut host)?;
+        if failed || completion.paused {
+            return Err("workspace execution incomplete".into());
+        }
+        host.collect()
+    }
+
+    fn run_bound(
+        self,
+        input: Value,
+        log_path: &Path,
+        host: &mut dyn devlish_vm::HostEffects,
+    ) -> Result<(crate::governed_run::Completion, bool), String> {
         let guard = dispatch_clock_guard(self.admitted_at, self.expires_at, || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -279,9 +391,14 @@ impl VerifiedSession {
             self.evidence,
             Some(&self.log_context),
         )?;
+        let policy_digest = self.policy.identity()["verified_file_sha256"].clone();
+        let input_digest =
+            sha256(&serde_json::to_vec(&input).map_err(|_| "invalid session input")?);
         let run = crate::governed_run::GovernedRun::new(
             self.program,
-            input,
+            // The start record binds the supplied envelope. The program must
+            // obtain its contents through governed read_file effects.
+            if self.workspace { json!({}) } else { input },
             self.policy,
             self.instruction_limit,
             self.allowed_effects,
@@ -299,7 +416,28 @@ impl VerifiedSession {
         };
         let run = run.with_dispatch_guard(guard);
         // _admission remains owned through execution and final durable recording.
-        run.run(host, &mut log).map_err(|e| e.to_string())
+        let completion = run.run(host, &mut log).map_err(|e| e.to_string())?;
+        // No success, workspace files or workflow commit without a durable terminal.
+        if completion.attempted_effects != log.effects {
+            return Err("effect count differs from policy log".into());
+        }
+        log.verify_completion(&self.log_context, completion.paused)?;
+
+        self.record
+            .0
+            .set(json!({
+                "version": 1,
+                "session_id": self.log_context["session_id"],
+                "release_sha256": self.log_context["release_manifest_sha256"],
+                "policy_sha256": policy_digest,
+                "input_sha256": input_digest,
+                "terminal_sha256": log.previous_hash,
+                "effect_attempts": log.effects,
+                "outcome": if completion.paused { "paused" } else { "completed" },
+                "execution_origin_verified": false
+            }))
+            .map_err(|_| "session record already set")?;
+        Ok((completion, log.effect_failed))
     }
 }
 
@@ -330,6 +468,7 @@ struct Containment {
     mode: String,
 }
 struct Controls {
+    workspace: bool,
     effect_budget: Option<devlish_vm::effect_budget::EffectBudget>,
     llm_route: Option<devlish_llm::governed::ApprovedModel>,
     allowed_effects: std::collections::BTreeSet<String>,
@@ -351,7 +490,7 @@ impl Controls {
             || c.format_version != 1
             || isolation.format != "devlish-containment-profile"
             || isolation.format_version != 1
-            || isolation.mode != "in-process"
+            || !matches!(isolation.mode.as_str(), "in-process" | workspace::MODE)
         {
             return Err("unsupported release enforcement controls".into());
         }
@@ -403,7 +542,26 @@ impl Controls {
         if allowed_effects.contains("llm_complete") && llm_route.is_none() {
             return Err("verified model effects require an approved catalog route".into());
         }
+        let workspace = isolation.mode == workspace::MODE;
+        if workspace {
+            let limits = p.effect_budget.as_ref().ok_or("missing workspace budget")?;
+            if p.instruction_limit > 100_000
+                || limits["total"].as_u64().is_none_or(|n| n > 12)
+                || allowed_effects.len() != 3
+                || [("read_file", 2), ("write_file", 2), ("respond", 1)]
+                    .iter()
+                    .any(|(name, max)| {
+                        !allowed_effects.contains(*name)
+                            || limits["per_effect"][*name]
+                                .as_u64()
+                                .is_none_or(|n| n > *max)
+                    })
+            {
+                return Err("invalid workspace permissions or limits".into());
+            }
+        }
         Ok(Self {
+            workspace,
             effect_budget,
             llm_route,
             allowed_effects,

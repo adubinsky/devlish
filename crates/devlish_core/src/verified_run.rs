@@ -60,7 +60,6 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
         (false, Some(json)) => json.as_bytes(),
         (false, None) => b"{}".as_slice(),
     };
-    let input: Value = serde_json::from_slice(input).map_err(|_| "invalid input JSON")?;
     let path = std::env::var_os("DEVLISH_VERIFIED_PROFILE")
         .map(PathBuf::from)
         .ok_or("run-verified requires an operator-configured DEVLISH_VERIFIED_PROFILE")?;
@@ -69,6 +68,12 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     if let Some(hash) = options.get("--expect-source-sha256") {
         admitted.require_source_hash(hash)?;
     }
+    if admitted.requires_workspace() {
+        let outputs = admitted.execute_workspace(input, Path::new(log))?;
+        println!("{}", json!({"success":true,"outputs":outputs}));
+        return Ok(());
+    }
+    let input: Value = serde_json::from_slice(input).map_err(|_| "invalid input JSON")?;
     let mut host = super::NativeHost::new(super::CredentialStore::verified()?, None);
     host.verified_model_route = Some(admitted.model_route());
     let completion = admitted.execute(input, Path::new(log), &mut host)?;

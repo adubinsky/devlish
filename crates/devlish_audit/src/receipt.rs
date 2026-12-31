@@ -149,6 +149,33 @@ pub fn verify_receipt(
     })
 }
 
+/// Recheck a trusted runtime's freshly written session before publishing its result.
+/// This validates recorded history, not independent execution origin.
+pub fn check_completed_session(
+    log: &[u8],
+    context: &Value,
+    head: &str,
+    paused: bool,
+) -> Result<(), String> {
+    let session = context["session_id"].as_str().ok_or("missing session ID")?;
+    let release = context["release_manifest_sha256"]
+        .as_str()
+        .ok_or("missing release")?;
+    let state = inspect_log(log, session, release)?;
+    let first: Envelope =
+        serde_json::from_slice(log.split(|b| *b == b'\n').next().ok_or("missing start")?)
+            .map_err(|_| "invalid start")?;
+    if !state.host_session_bound
+        || first.record.get("verified_release") != Some(context)
+        || state.finish != Some((true, paused))
+        || state.pending.is_some()
+        || state.previous != head
+    {
+        return Err("recorded session differs from completed execution".into());
+    }
+    Ok(())
+}
+
 pub(crate) struct LogState {
     pub previous: String,
     pub count: u64,

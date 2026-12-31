@@ -8,6 +8,8 @@ use std::collections::HashMap;
 /// Trait for host-provided effects. The VM calls these for I/O operations.
 /// WASM hosts implement via JS callbacks. Native hosts implement via filesystem.
 pub trait HostEffects {
+    /// Infrastructure failures are not recoverable program exceptions.
+    fn recording_failed(&self) -> bool { false }
     fn emit_event(&mut self, event: &Value);
     fn write_file(&mut self, request: &Value) -> Result<(), String>;
     fn read_file(&mut self, request: &Value) -> Result<Value, String> {
@@ -271,6 +273,9 @@ impl Vm {
 
     pub fn run(&mut self, host: &mut dyn HostEffects) -> Result<Value, VmError> {
         let outcome = self.run_inner(host);
+        if host.recording_failed() {
+            return Err(self.error("Audit recording failed".into()));
+        }
         if let Some(seed) = self.audit_seed.take() {
             // The output hash covers the VM's own result envelope (or, on
             // error, the canonical failure envelope) -- NOT any wrapper a
@@ -331,7 +336,7 @@ impl Vm {
                 map_from_pairs(vec![("address", json!(address)), ("op", json!(op.clone()))]),
             );
             if let Err(error) = self.execute(host, &instruction, &op) {
-                if self.recover_from_error(host, &error.message) {
+                if !host.recording_failed() && self.recover_from_error(host, &error.message) {
                     continue;
                 }
                 return Err(error);

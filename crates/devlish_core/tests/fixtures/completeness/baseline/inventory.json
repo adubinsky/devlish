@@ -1,0 +1,44 @@
+{
+  "evidence": [
+    {
+      "doc_type": "agreement",
+      "review_state": "complete",
+      "source_ref": "room:1",
+      "target_id": "P<&>",
+      "title": "Agreement <signed> & retained"
+    },
+    {
+      "doc_type": "engineering",
+      "review_state": "unknown",
+      "source_ref": "room:2",
+      "target_id": "North",
+      "title": "Unreviewed scan"
+    },
+    {
+      "doc_type": "engineering",
+      "review_state": "partial",
+      "source_ref": "room:3",
+      "target_id": "North",
+      "title": "Engineering & appendix"
+    },
+    {
+      "doc_type": "engineering",
+      "review_state": "unknown",
+      "source_ref": "room:4",
+      "target_id": "South",
+      "title": "Unreadable scan"
+    },
+    {
+      "doc_type": "site-rights",
+      "review_state": "complete",
+      "source_ref": "room:5",
+      "target_id": "North",
+      "title": "Site rights"
+    }
+  ],
+  "reviewed_targets": [
+    "P<&>",
+    "North",
+    "South"
+  ]
+}

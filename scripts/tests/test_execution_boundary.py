@@ -75,6 +75,8 @@ class BoundaryTest(unittest.TestCase):
             (root / "scripts").mkdir()
             shutil.copy(SCRIPT, root / "scripts" / SCRIPT.name)
             hooks = root / ".git/hooks"
+            # Exercise this fixture's hook even when the developer uses global hooks.
+            subprocess.run(["git", "config", "--local", "core.hooksPath", str(hooks)], cwd=root, check=True)
             shutil.copy(SCRIPT.parents[1] / ".githooks/pre-commit", hooks / "pre-commit")
             (hooks / "pre-commit").chmod(0o755)
             (root / "runner.rs").write_text("fn main() {}")

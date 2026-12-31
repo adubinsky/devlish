@@ -18,11 +18,14 @@ path = "src/main.rs"
 required-features = ["native"]
 
 [dependencies]
+jsonschema = { version = "=0.33.0", default-features = false, optional = true }
+scraper = { version = "=0.24.0", default-features = false, optional = true }
+toml = { version = "0.8.23", default-features = false, features = ["parse"], optional = true }
 devlish-audit = { path = "../devlish_audit", optional = true }
 devlish-vm = { path = "../devlish_vm" }
 devlish-llm = { path = "../devlish_llm", optional = true }
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.150"
+serde_json = { version = "=1.0.150", features = ["raw_value"] }
 ureq = { version = "2.12", optional = true }
 calamine = { version = "0.26", optional = true }
 glob = "0.3"
@@ -32,7 +35,10 @@ subtle = { version = "=2.6.1", optional = true }
 
 [features]
 default = ["native"]
-native = ["ureq", "calamine", "devlish-llm", "tiny_http", "dep:devlish-audit", "dep:subtle"]
+native = ["dep:jsonschema", "dep:scraper", "dep:toml", "ureq", "calamine", "devlish-llm", "tiny_http", "dep:devlish-audit", "dep:subtle"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(devlish_keychain)'] }
 
 [dev-dependencies]
 ring = "=0.17.14"

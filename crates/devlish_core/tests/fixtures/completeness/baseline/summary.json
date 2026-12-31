@@ -1,0 +1,135 @@
+{
+  "matrix": [
+    {
+      "doc_type": "agreement",
+      "evidence": [
+        {
+          "doc_type": "agreement",
+          "review_state": "complete",
+          "source_ref": "room:1",
+          "target_id": "P<&>",
+          "title": "Agreement <signed> & retained"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R1",
+      "requirement_ref": "operator-checklist:R1",
+      "scope": "portfolio",
+      "status": "present",
+      "target_id": "P<&>"
+    },
+    {
+      "doc_type": "engineering",
+      "evidence": [
+        {
+          "doc_type": "engineering",
+          "review_state": "unknown",
+          "source_ref": "room:2",
+          "target_id": "North",
+          "title": "Unreviewed scan"
+        },
+        {
+          "doc_type": "engineering",
+          "review_state": "partial",
+          "source_ref": "room:3",
+          "target_id": "North",
+          "title": "Engineering & appendix"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R2",
+      "requirement_ref": "operator-checklist:R2",
+      "scope": "site",
+      "status": "partial",
+      "target_id": "North"
+    },
+    {
+      "doc_type": "engineering",
+      "evidence": [
+        {
+          "doc_type": "engineering",
+          "review_state": "unknown",
+          "source_ref": "room:4",
+          "target_id": "South",
+          "title": "Unreadable scan"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R2",
+      "requirement_ref": "operator-checklist:R2",
+      "scope": "site",
+      "status": "not-reviewed",
+      "target_id": "South"
+    },
+    {
+      "doc_type": "site-rights",
+      "evidence": [
+        {
+          "doc_type": "site-rights",
+          "review_state": "complete",
+          "source_ref": "room:5",
+          "target_id": "North",
+          "title": "Site rights"
+        }
+      ],
+      "required": true,
+      "requirement_id": "R3",
+      "requirement_ref": "operator-checklist:R3",
+      "scope": "site",
+      "status": "present",
+      "target_id": "North"
+    },
+    {
+      "doc_type": "site-rights",
+      "evidence": [],
+      "required": true,
+      "requirement_id": "R3",
+      "requirement_ref": "operator-checklist:R3",
+      "scope": "site",
+      "status": "missing",
+      "target_id": "South"
+    },
+    {
+      "doc_type": "transfer-election",
+      "evidence": [],
+      "required": false,
+      "requirement_id": "R4",
+      "requirement_ref": "operator-checklist:R4",
+      "scope": "portfolio",
+      "status": "not-applicable",
+      "target_id": "P<&>"
+    },
+    {
+      "doc_type": "commissioning",
+      "evidence": [],
+      "required": false,
+      "requirement_id": "R5",
+      "requirement_ref": "operator-checklist:R5",
+      "scope": "site",
+      "status": "not-applicable",
+      "target_id": "North"
+    },
+    {
+      "doc_type": "commissioning",
+      "evidence": [],
+      "required": false,
+      "requirement_id": "R5",
+      "requirement_ref": "operator-checklist:R5",
+      "scope": "site",
+      "status": "not-applicable",
+      "target_id": "South"
+    },
+    {
+      "doc_type": "insurance",
+      "evidence": [],
+      "required": true,
+      "requirement_id": "R6",
+      "requirement_ref": "operator-checklist:R6",
+      "scope": "portfolio",
+      "status": "missing",
+      "target_id": "P<&>"
+    }
+  ],
+  "stage": "diligence",
+  "structure": "asset-sale"
+}

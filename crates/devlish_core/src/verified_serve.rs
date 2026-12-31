@@ -12,6 +12,9 @@ use std::{
 use subtle::ConstantTimeEq;
 use tiny_http::{Header, Method, Request, Response, Server};
 
+#[cfg(unix)]
+mod workflow_state;
+
 const MAX_BODY: usize = 65_536;
 const RESPONSE_BUDGET: usize = 64_000;
 
@@ -19,17 +22,59 @@ struct State {
     profile: PathBuf,
     logs: PathBuf,
     token: String,
+    #[cfg(unix)]
+    workflows: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunRequest {
     session_id: String,
-    input: Value,
+    input: Box<serde_json::value::RawValue>,
+    #[serde(default, deserialize_with = "release_pin")]
+    expected_release_sha256: Option<String>,
+    #[serde(default, deserialize_with = "release_pin")]
+    expected_skill_fingerprint: Option<String>,
+}
+
+// Only omission preserves the original unpinned protocol. Explicit null is invalid.
+fn release_pin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let digest = String::deserialize(d)?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(serde::de::Error::custom("invalid release digest"));
+    }
+    Ok(Some(digest))
+}
+
+fn project_record(
+    command: &RunRequest,
+    record: &devlish_core::verified_session::SessionRecord,
+    value: &mut Value,
+) {
+    if command.expected_release_sha256.is_none() {
+        return;
+    }
+    if let Some(evidence) = record.get() {
+        let mut evidence = evidence.clone();
+        // Preserve both the wire commitment and the JSON commitment in the policy log.
+        evidence["request_input_sha256"] =
+            json!(devlish_audit::sha256(command.input.get().as_bytes()));
+        evidence["output_sha256"] = json!({});
+        for name in ["summary.json", "report.html"] {
+            if let Some(digest) = value["outputs"][name]["sha256"].as_str() {
+                evidence["output_sha256"][name] = json!(digest);
+            }
+        }
+        value["record"] = evidence;
+    }
 }
 
 pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     devlish_core::logutil::set_level(devlish_core::logutil::LogLevel::Error);
-    const USAGE: &str = "Usage: DEVLISH_VERIFIED_PROFILE=<operator-profile> devlish-core serve-verified --log-dir <private-directory> [--bind 127.0.0.1:7421]; provide DEVLISH_SERVE_TOKEN (64 hex characters) through the verified credential source";
+    const USAGE: &str = "Usage: DEVLISH_VERIFIED_PROFILE=<operator-profile> devlish-core serve-verified --log-dir <private-directory> [--bind 127.0.0.1:7421] [--workflow-state-dir <private-directory>]; provide DEVLISH_SERVE_TOKEN (64 hex characters) through the verified credential source";
     if args.len() == 2 && ["--help", "-h"].contains(&args[1].as_str()) {
         println!("{USAGE}");
         return Ok(());
@@ -37,7 +82,7 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     let mut options = BTreeMap::new();
     let mut index = 1;
     while index < args.len() {
-        if !["--log-dir", "--bind"].contains(&args[index].as_str())
+        if !["--log-dir", "--bind", "--workflow-state-dir"].contains(&args[index].as_str())
             || index + 1 >= args.len()
             || options
                 .insert(args[index].as_str(), args[index + 1].as_str())
@@ -75,10 +120,17 @@ pub(super) fn run(args: Vec<String>) -> Result<(), String> {
     let logs = private_log_directory(Path::new(options.get("--log-dir").ok_or(USAGE)?))?;
     // Refuse to listen for an invalid deployment; every request admits afresh too.
     drop(VerifiedSession::admit(&profile, "server-startup", false)?);
+    #[cfg(unix)]
+    let workflows = options
+        .get("--workflow-state-dir")
+        .map(|path| private_log_directory(Path::new(path)))
+        .transpose()?;
     let state = State {
         profile,
         logs,
         token,
+        #[cfg(unix)]
+        workflows,
     };
     let server = Server::http(bind).map_err(|_| "verified service could not bind")?;
     println!("verified service listening on {}", server.server_addr());
@@ -142,12 +194,24 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
     if !authorized(&request, &state.token) {
         return reply(request, 401, json!({"error":"unauthorized"}));
     }
+    if request.method() == &Method::Get && request.url() == "/v1/skill-binding" {
+        return match VerifiedSession::lookup_skill(&state.profile) {
+            Ok(binding) => reply(request, 200, binding),
+            Err(_) => reply(request, 409, json!({"error":"No current skill binding."})),
+        };
+    }
     if request.method() == &Method::Get && request.url() == "/v1/health" {
         return reply(
             request,
             200,
             json!({"ok":true,"mode":"verified","execution_origin_verified":false}),
         );
+    }
+    #[cfg(unix)]
+    if let Some(directory) = &state.workflows {
+        if request.url().starts_with("/v1/workflows/") {
+            return workflow_state::handle(request, state, directory);
+        }
     }
     if request.method() != &Method::Post || request.url() != "/v1/run" {
         return reply(
@@ -156,47 +220,44 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             json!({"error":"unsupported verified endpoint"}),
         );
     }
-    // Deliberately no chunked upload, caller-selected profile/source/path/provider,
-    // raw-evidence switch, legacy compile/harness/resume or arbitrary tool endpoint.
-    if request
-        .headers()
-        .iter()
-        .any(|h| h.field.equiv("Transfer-Encoding"))
-    {
-        return reply(
-            request,
-            400,
-            json!({"error":"chunked requests are unsupported"}),
-        );
-    }
-    let Some(size) = request.body_length() else {
-        return reply(request, 411, json!({"error":"content length required"}));
+    let body = match read_body(&mut request) {
+        Ok(body) => body,
+        Err((status, error)) => return reply(request, status, json!({ "error": error })),
     };
-    if size > MAX_BODY {
-        return reply(
-            request,
-            413,
-            json!({"error":"request exceeds service limit"}),
-        );
-    }
-    let mut body = Vec::new();
-    if request
-        .as_reader()
-        .take(MAX_BODY as u64 + 1)
-        .read_to_end(&mut body)
-        .is_err()
-        || body.len() != size
-    {
-        return reply(request, 400, json!({"error":"invalid request body"}));
-    }
     let command: RunRequest = match serde_json::from_slice(&body) {
         Ok(command) => command,
         Err(_) => return reply(request, 400, json!({"error":"invalid verified request"})),
     };
-    let admitted = match VerifiedSession::admit(&state.profile, &command.session_id, false) {
+    let admission = if command.expected_skill_fingerprint.is_some() {
+        VerifiedSession::admit_skill(&state.profile, &command.session_id)
+    } else {
+        VerifiedSession::admit(&state.profile, &command.session_id, false)
+    };
+    let admitted = match admission {
         Ok(admitted) => admitted,
         Err(_) => return reply(request, 503, json!({"error":"verified admission rejected"})),
     };
+    if command
+        .expected_release_sha256
+        .as_deref()
+        .is_some_and(|pin| pin != admitted.release_sha256())
+    {
+        return reply(
+            request,
+            412,
+            json!({"error":"The verified release differs from the requested release."}),
+        );
+    }
+    if command.expected_skill_fingerprint.as_deref() != admitted.skill_fingerprint()
+        || (admitted.skill_fingerprint().is_some() && command.expected_release_sha256.is_none())
+    {
+        return reply(
+            request,
+            412,
+            json!({"error":"The skill or release does not match."}),
+        );
+    }
+    let record = admitted.record();
     // Admission validates the correlation ID before it is used in a path.
     let log = state.logs.join(format!("{}.jsonl", command.session_id));
     if std::fs::symlink_metadata(&log).is_ok() {
@@ -206,6 +267,24 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             json!({"error":"session already exists; no retry performed"}),
         );
     }
+    if admitted.requires_workspace() {
+        return match admitted.execute_workspace(command.input.get().as_bytes(), &log) {
+            Ok(outputs) => {
+                let mut value = json!({"success":true,"session_id":command.session_id,"paused":false,"responses":[],"outputs":outputs});
+                project_record(&command, &record, &mut value);
+                reply(request, 200, value)
+            }
+            Err(_) => reply(
+                request,
+                422,
+                json!({"error":"Workspace run failed. No files are available. Check the session log before you try again."}),
+            ),
+        };
+    }
+    let input = match serde_json::from_str(command.input.get()) {
+        Ok(value) => value,
+        Err(_) => return reply(request, 400, json!({"error":"invalid verified request"})),
+    };
     let credentials = match super::CredentialStore::verified() {
         Ok(credentials) => credentials,
         Err(_) => {
@@ -219,13 +298,45 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
     let mut host = super::NativeHost::new(credentials, None);
     host.verified_model_route = Some(admitted.model_route());
     host.response_buffer = Some(ResponseBuffer::new());
-    let result = admitted.execute(command.input, &log, &mut host);
+    let result = admitted.execute(input, &log, &mut host);
     let buffer = host
         .response_buffer
         .take()
         .expect("installed response sink");
-    let (status, value) = execution_response(result, buffer, &command.session_id);
+    let (status, mut value) = execution_response(result, buffer, &command.session_id);
+    if status == 200 {
+        project_record(&command, &record, &mut value);
+    }
     reply(request, status, value)
+}
+
+fn read_body(request: &mut Request) -> Result<Vec<u8>, (u16, &'static str)> {
+    // Deliberately no chunked upload, caller-selected profile/source/path/provider,
+    // raw-evidence switch, legacy compile/harness/resume or arbitrary tool endpoint.
+    if request
+        .headers()
+        .iter()
+        .any(|h| h.field.equiv("Transfer-Encoding"))
+    {
+        return Err((400, "chunked requests are unsupported"));
+    }
+    let Some(size) = request.body_length() else {
+        return Err((411, "content length required"));
+    };
+    if size > MAX_BODY {
+        return Err((413, "request exceeds service limit"));
+    }
+    let mut body = Vec::new();
+    if request
+        .as_reader()
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+        .is_err()
+        || body.len() != size
+    {
+        return Err((400, "invalid request body"));
+    }
+    Ok(body)
 }
 
 fn execution_response(

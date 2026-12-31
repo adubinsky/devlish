@@ -81,9 +81,19 @@ pub struct AdmissionGuard {
 }
 impl ReleaseVerification {
     pub fn admit(&self, path: &Path) -> Result<AdmissionGuard, String> {
+        self.lock_state(path, true)
+    }
+
+    /// Lookup and bound dispatch may only use an already installed release.
+    /// Keep the same lock as admission without reserving a new sequence.
+    pub fn require_current(&self, path: &Path) -> Result<AdmissionGuard, String> {
+        self.lock_state(path, false)
+    }
+
+    fn lock_state(&self, path: &Path, advance: bool) -> Result<AdmissionGuard, String> {
         #[cfg(not(unix))]
         {
-            let _ = path;
+            let _ = (path, advance);
             Err("durable admission locking is not supported on this platform".into())
         }
         #[cfg(unix)]
@@ -139,6 +149,15 @@ impl ReleaseVerification {
                 return Err(
                     "release rollback or reuse of accepted sequence for different bytes".into(),
                 );
+            }
+            if !advance {
+                if state.minimum_sequence != self.verified_sequence
+                    || state.accepted_manifest_sha256.as_ref()
+                        != Some(&self.verified_manifest_digest)
+                {
+                    return Err("release does not match the installed admission record".into());
+                }
+                return Ok(AdmissionGuard { _file: file });
             }
             state.minimum_sequence = self.verified_sequence;
             state.accepted_manifest_sha256 = Some(self.verified_manifest_digest.clone());
