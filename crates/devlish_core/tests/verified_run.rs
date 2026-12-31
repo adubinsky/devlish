@@ -971,6 +971,15 @@ impl VerifiedServer {
         credentials: Option<&std::path::Path>,
         workflows: Option<&std::path::Path>,
     ) -> Self {
+        Self::start_limited(f, credentials, workflows, None)
+    }
+
+    fn start_limited(
+        f: &Fixture,
+        credentials: Option<&std::path::Path>,
+        workflows: Option<&std::path::Path>,
+        limit: Option<libc::rlim_t>,
+    ) -> Self {
         use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
         let logs = f.dir.join("http-logs");
         if !logs.exists() {
@@ -994,6 +1003,25 @@ impl VerifiedServer {
             command
                 .env("DEVLISH_CREDENTIALS_DIR", directory)
                 .env("DEVLISH_SERVE_TOKEN", "b".repeat(64));
+        }
+        if let Some(cap) = limit {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: only the child is affected. Use async-signal-safe calls
+            // before exec. Return EFBIG to the writer instead of killing it.
+            unsafe {
+                command.pre_exec(move || {
+                    let lim = libc::rlimit {
+                        rlim_cur: cap,
+                        rlim_max: cap,
+                    };
+                    if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                        || libc::setrlimit(libc::RLIMIT_FSIZE, &lim) != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
         }
         let mut child = command.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -2417,6 +2445,61 @@ fn skill_binding_requires_installed_provenance_and_preserves_prior_evidence() {
         let data = omitted.iter().map(|r| format!("{r}\n")).collect::<String>();
         assert!(check(data.as_bytes()).is_err(), "omission {index}");
     }
+    // Check gaps even when the remaining records form a consistent chain.
+    // The trusted head comes from the original receipt, never from the file.
+    let rebuild = |records: &[Value]| {
+        let mut prev = String::new();
+        let mut data = Vec::new();
+        for (i, record) in records.iter().enumerate() {
+            let mut body = json!({"sequence":i,"previous_sha256":prev,"record":record});
+            prev = sha256(&bytes(&body));
+            body["record_sha256"] = json!(prev);
+            serde_json::to_writer(&mut data, &body).unwrap();
+            data.push(b'\n');
+        }
+        (data, prev)
+    };
+    let records: Vec<_> = lines.iter().map(|l| l["record"].clone()).collect();
+    let (control, digest) = rebuild(&records);
+    assert_eq!(digest, head);
+    check(&control).unwrap();
+    for i in 0..5 {
+        let mut shortened = records.clone();
+        shortened.drain(1 + i * 2..3 + i * 2);
+        for (index, action) in shortened[1..9].iter_mut().enumerate() {
+            action["effect_id"] = json!(index / 2 + 1);
+        }
+        assert!(check(&rebuild(&shortened).0).is_err(), "lost pair {i}");
+
+        // Structural faults must fail even if given a matching recomputed head.
+        for defect in [
+            "missing outcome",
+            "missing decision",
+            "duplicate",
+            "wrong action",
+            "denied",
+        ] {
+            let mut changed = records.clone();
+            let d = 1 + 2 * i;
+            match defect {
+                "missing outcome" => {
+                    changed.remove(d + 1);
+                }
+                "missing decision" => {
+                    changed.remove(d);
+                }
+                "duplicate" => changed.insert(d, records[d].clone()),
+                "wrong action" => changed[d + 1]["effect"] = json!("other"),
+                _ => changed[d]["allow"] = json!(false),
+            }
+            let (log, rewritten) = rebuild(&changed);
+            assert!(
+                devlish_audit::receipt::check_completed_session(&log, binding, &rewritten, false)
+                    .is_err(),
+                "accepted {defect} at {i}"
+            );
+        }
+    }
     let mut wrong = binding.clone();
     wrong["skill_binding"]["revision"] = json!(999);
     assert!(
@@ -2521,4 +2604,72 @@ fn skill_binding_polaris_integration() {
         .status()
         .unwrap();
     assert!(result.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn checklist_partial_log_write_never_publishes_a_result() {
+    let f = skill_fixture();
+    install_skill(&f);
+    let logs = f.dir.join("http-logs");
+    let server = VerifiedServer::start(&f);
+    let (status, proof) = server.request("GET", "/v1/skill-binding", true, "");
+    assert_eq!(status, 200);
+    let mut cmd: Value = serde_json::from_str(&workspace_body("baseline")).unwrap();
+    cmd["expected_release_sha256"] = proof["release"].clone();
+    cmd["expected_skill_fingerprint"] = proof["fingerprint"].clone();
+    let send =
+        |s: &VerifiedServer, cmd: &Value| s.request("POST", "/v1/run", true, &cmd.to_string());
+    let (status, reply) = send(&server, &cmd);
+    assert_eq!(status, 200);
+    assert_eq!(reply["record"]["effect_attempts"], 5);
+    let baseline = fs::read(logs.join("baseline.jsonl")).unwrap();
+    let lines: Vec<_> = baseline.split_inclusive(|b| *b == b'\n').collect();
+    assert_eq!(lines.len(), 12);
+    let expected = [
+        "read_file",
+        "read_file",
+        "write_file",
+        "write_file",
+        "respond",
+    ];
+    for (i, name) in expected.iter().enumerate() {
+        for (j, kind) in ["effect_decision", "effect_outcome"].iter().enumerate() {
+            let envelope: Value = serde_json::from_slice(lines[1 + i * 2 + j]).unwrap();
+            let r = &envelope["record"];
+            assert_eq!(r["type"], *kind);
+            assert_eq!(r["effect"], *name);
+            assert_eq!(r["effect_id"], i + 1);
+            if j == 0 {
+                assert_eq!(r["allow"], true);
+            } else {
+                assert_eq!(r["outcome"]["status"], "succeeded");
+            }
+        }
+    }
+    // Same-length IDs keep record boundaries aligned with the control run.
+    let mut offset = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let id = format!("fault-{i:02}");
+        cmd["session_id"] = json!(id);
+        let cap = offset + line.len() / 2;
+        let limited = VerifiedServer::start_limited(&f, None, None, Some(cap as libc::rlim_t));
+        let (status, error) = send(&limited, &cmd);
+        assert!(status >= 400, "published success at record {i}");
+        for key in ["record", "outputs", "responses"] {
+            assert!(error.get(key).is_none(), "leaked {key} at record {i}");
+        }
+        assert_ne!(error["success"], true);
+        let path = logs.join(format!("{id}.jsonl"));
+        let partial = fs::read(&path).unwrap();
+        assert_eq!(partial.len(), cap, "missed write fault at record {i}");
+        assert_eq!(partial.iter().filter(|b| **b == b'\n').count(), i);
+        // An unrestricted service cannot reuse a session with a partial log.
+        assert_eq!(send(&server, &cmd).0, 409);
+        assert_eq!(fs::read(path).unwrap(), partial);
+        offset += line.len();
+    }
+    cmd["session_id"] = json!("recovery");
+    assert_eq!(send(&server, &cmd).0, 200);
+    assert_eq!(fs::read(logs.join("baseline.jsonl")).unwrap(), baseline);
 }
