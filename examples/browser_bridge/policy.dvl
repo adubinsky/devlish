@@ -5,18 +5,30 @@ Rule:
   id: aside.bridge.phase1
   version: 1.0.0
 
-Ask "Which effect?" as effect
-Ask "What arguments?" as request
+Get effect from the caller with prompt "Which effect?"
+Get request from the caller with prompt "What arguments?"
 
 If effect equals "tabs.open_group":
-  Respond with record with true as allow and "Opening a named tab group is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Opening a named tab group is permitted."
 If effect equals "tabs.list":
-  Respond with record with true as allow and "Listing tabs is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Listing tabs is permitted."
 If effect equals "tabs.focus":
-  Respond with record with true as allow and "Focusing a tab is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Focusing a tab is permitted."
 If effect equals "tabs.close":
-  Respond with record with true as allow and "Closing a tab is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Closing a tab is permitted."
 If effect equals "tabs.move":
-  Respond with record with true as allow and "Moving a tab is permitted." as reason
+  Respond with:
+    allow: true
+    reason: "Moving a tab is permitted."
 
-Respond with record with false as allow and "This verb is not on the bridge allowlist." as reason
+Respond with:
+  allow: false
+  reason: "This verb is not on the bridge allowlist."

@@ -8,7 +8,7 @@ use std::{
 
 const MANIFEST: &str = "name = 'sample'\nversion = '0.1'\nconvention = '1'\n";
 const WORKFLOW: &str = "id = 'sample'\nentry = 'main.dvl'\n";
-const ROUTE: &str = "sample_route equals record with \"POST\" as method and \"/sample\" as path and \"sample\" as workflow\nRespond with list of sample_route";
+const ROUTE: &str = "Create a record named sample route:\n  method: \"POST\"\n  path: \"/sample\"\n  workflow: \"sample\"\nRespond with list of sample route";
 const EFFECT: &str =
     "Permissions:\n  Write files to \"effect.txt\"\nExport \"executed\" to \"effect.txt\"";
 
@@ -38,7 +38,7 @@ impl Fixture {
             "config/environments/production.dvl",
             "config/environments/development.dvl",
         ] {
-            f.write(path, "Respond with record with \"none\" as frontend");
+            f.write(path, "Respond with:\n  frontend: \"none\"");
         }
         f.write(
             "policies/limits.json",
@@ -135,7 +135,7 @@ fn rejects_invalid_declarations_and_files_with_context() {
         ),
         (
             "config/routes.dvl",
-            &ROUTE.replace("list of sample_route", "list of sample_route, sample_route"),
+            &ROUTE.replace("list of sample route", "list of sample route, sample route"),
             "duplicate route POST /sample",
         ),
         (
@@ -151,12 +151,12 @@ fn rejects_invalid_declarations_and_files_with_context() {
         ("config/routes.dvl", EFFECT, "config/routes.dvl"),
         (
             "config/application.dvl",
-            "Respond with record with \"/etc/file\" as policy",
+            "Respond with:\n  policy: \"/etc/file\"",
             "policy must reference",
         ),
         (
             "config/environments/production.dvl",
-            "Respond with record with \"other.json\" as limits",
+            "Respond with:\n  limits: \"other.json\"",
             "limits must reference",
         ),
         (

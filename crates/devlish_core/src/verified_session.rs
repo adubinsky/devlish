@@ -56,6 +56,7 @@ pub struct VerifiedSession {
     instruction_limit: u64,
     effect_budget: Option<devlish_vm::effect_budget::EffectBudget>,
     allowed_effects: std::collections::BTreeSet<String>,
+    worker: Option<WorkerRoute>,
     llm_route: Option<devlish_llm::governed::ApprovedModel>,
     program_path: PathBuf,
     evidence: bool,
@@ -78,6 +79,9 @@ impl VerifiedSession {
         self.record.clone()
     }
 
+    pub fn worker_route(&self) -> Option<WorkerRoute> {
+        self.worker.clone()
+    }
     pub fn release_sha256(&self) -> &str {
         self.log_context["release_manifest_sha256"]
             .as_str()
@@ -280,6 +284,7 @@ impl VerifiedSession {
             evidence,
             admitted_at: now,
             expires_at: release.admission_valid_until(),
+            worker: controls.worker,
             llm_route: controls.llm_route,
             instruction_limit: controls.instruction_limit,
             effect_budget: controls.effect_budget.clone(),
@@ -459,6 +464,8 @@ struct Catalog {
     host_effects: Vec<String>,
     #[serde(default)]
     llm_route: Option<Value>,
+    #[serde(default)]
+    worker: Option<WorkerRoute>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -470,6 +477,7 @@ struct Containment {
 struct Controls {
     workspace: bool,
     effect_budget: Option<devlish_vm::effect_budget::EffectBudget>,
+    worker: Option<WorkerRoute>,
     llm_route: Option<devlish_llm::governed::ApprovedModel>,
     allowed_effects: std::collections::BTreeSet<String>,
     instruction_limit: u64,
@@ -542,6 +550,14 @@ impl Controls {
         if allowed_effects.contains("llm_complete") && llm_route.is_none() {
             return Err("verified model effects require an approved catalog route".into());
         }
+        if c.worker.is_some()
+            && (!allowed_effects.contains("call_service")
+                || p.effect_budget
+                    .as_ref()
+                    .is_none_or(|b| b["per_effect"]["call_service"] != 1))
+        {
+            return Err("worker requires one budgeted service call".into());
+        }
         let workspace = isolation.mode == workspace::MODE;
         if workspace {
             let limits = p.effect_budget.as_ref().ok_or("missing workspace budget")?;
@@ -563,6 +579,7 @@ impl Controls {
         Ok(Self {
             workspace,
             effect_budget,
+            worker: c.worker,
             llm_route,
             allowed_effects,
             instruction_limit: p.instruction_limit,
@@ -628,4 +645,12 @@ mod tests {
             assert!(super::check_dispatch_time(100, 200, now).is_ok());
         }
     }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerRoute {
+    pub workspaces: std::path::PathBuf,
+    pub executable: std::path::PathBuf,
+    pub sha256: String,
 }

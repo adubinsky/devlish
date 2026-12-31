@@ -10,36 +10,49 @@ Permissions:
 inputs:
   name
   urls
-  bridge_url
+  bridge url
 
-Ask "Group name?" as name
-Ask "Which urls?" as urls
-Ask "Bridge url?" as bridge_url
+Get name from the caller with prompt "Group name?"
+Get urls from the caller with prompt "Which urls?"
+Get bridge url from the caller with prompt "Bridge url?"
 
-Require length of name > 0
-Require length of urls > 0
+Require byte length of name is greater than 0
+Require count of urls is greater than 0
 
-args equals record with name as name and urls as urls
-payload equals record with "tabs.open_group" as verb and args as args
-create_url equals bridge_url plus "/bridge/jobs"
-Post to create_url with payload as created
+Create a record named args:
+  name: name
+  urls: urls
+Create a record named payload:
+  verb: "tabs.open_group"
+  args: args
+Set create url to format "{}/bridge/jobs" with bridge url
+Post to create url with payload as created
 Require status of created equals 201
-created_body equals body of created
-Require status of created_body equals "queued"
-job_id equals id of created_body
-Require job_id is not blank
+Set created body to body of created
+Require status of created body equals "queued"
+Set job id to id of created body
+Require job id is not blank
 
-attempts equals 0
+Set attempts to 0
 While attempts is less than 3:
-  status_url equals bridge_url plus "/bridge/jobs/" plus job_id plus "?wait=20"
-  Get the url at status_url as job
+  Set status url to format "{}/bridge/jobs/{}?wait=20" with bridge url, job id
+  HTTP GET status url as job
   Require status of job equals 200
-  job_body equals body of job
-  job_status equals status of job_body
-  If job_status equals "done":
-    Respond with record with true as ok and job_id as id and result of job_body as result
-  If job_status equals "failed":
-    Respond with record with false as ok and job_id as id and error of job_body as error
-  attempts equals attempts plus 1
+  Set job body to body of job
+  Set job status to status of job body
+  If job status equals "done":
+    Respond with:
+      ok: true
+      id: job id
+      result: result of job body
+  If job status equals "failed":
+    Respond with:
+      ok: false
+      id: job id
+      error: error of job body
+  Set attempts to attempts plus 1
 
-Respond with record with false as ok and job_id as id and "browser bridge timed out" as error
+Respond with:
+  ok: false
+  id: job id
+  error: "browser bridge timed out"

@@ -41,6 +41,9 @@ impl Server {
             extra_owned.push("--bridge-policy".into());
             extra_owned.push(policy_path.to_string_lossy().into_owned());
         }
+        // Serialize port selection through readiness across parallel test cases.
+        static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = START.lock().unwrap_or_else(|err| err.into_inner());
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = socket.local_addr().unwrap();
         drop(socket);
@@ -382,9 +385,9 @@ Rule:
   id: aside.bridge.allow_all
   version: 1.0.0
 
-Ask \"Which effect?\" as effect
-Ask \"What arguments?\" as request
-Respond with record with true as allow and \"Test policy allows every verb.\" as reason
+Get effect from the caller with prompt \"Which effect?\"
+Get request from the caller with prompt \"What arguments?\"
+Respond with:\n  allow: true\n  reason: \"Test policy allows every verb.\"
 ";
     let server = Server::start_with(&[], None, Some(policy));
     for verb in [

@@ -282,7 +282,10 @@ fn replace_compiled(f: &mut Fixture, id: &str, source: &str) {
         },
     )
     .unwrap();
-    fs::write(f.dir.join(id), &data).unwrap();
+    replace_bytecode(f, id, &data);
+}
+fn replace_bytecode(f: &mut Fixture, id: &str, data: &str) {
+    fs::write(f.dir.join(id), data).unwrap();
     for artifact in f.manifest["artifacts"].as_array_mut().unwrap() {
         if artifact["id"] == id {
             artifact["sha256"] = json!(sha256(data.as_bytes()));
@@ -988,6 +991,7 @@ impl VerifiedServer {
         }
         let mut command = Command::new(env!("CARGO_BIN_EXE_devlish-core"));
         command
+            .env_remove("HOME")
             .env("DEVLISH_VERIFIED_PROFILE", f.dir.join("profile.json"))
             .env("DEVLISH_SERVE_TOKEN", "a".repeat(64))
             .env_remove("DEVLISH_AUDIT_LOG")
@@ -1222,6 +1226,7 @@ fn verified_http_startup_rejects_unsafe_binding_storage_and_missing_authenticati
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_devlish-core"));
         command
+            .env_remove("HOME")
             .env("DEVLISH_VERIFIED_PROFILE", f.dir.join("profile.json"))
             .env_remove("DEVLISH_CREDENTIALS_DIR")
             .env_remove("DEVLISH_SERVE_TOKEN");
@@ -1807,15 +1812,21 @@ fn verified_workflows_record_state_across_restart_and_reject_stale_events() {
     replace_compiled(
         &mut f,
         "program",
-        r#"Ask "Workflow ID?" as workflow_id
-Ask "State?" as state
-Ask "Event?" as event
-If kind of event is "reject":
-  Respond with record with false as commit and "rejected" as reason
-If state is nil:
-  state equals record with workflow_id as name and 0 as counter
+        r#"Get workflow id from the caller with prompt "Workflow ID?"
+Get state from the caller with prompt "State?"
+Get event from the caller with prompt "Event?"
+If kind of event equals "reject":
+  Respond with:
+    commit: false
+    reason: "rejected"
+If state equals null:
+  Create a record named state:
+    name: workflow id
+    counter: 0
 Set counter of state to counter of state plus 1
-Respond with record with true as commit and state as state"#,
+Respond with:
+  commit: true
+  state: state"#,
     );
     let dir = workflow_directory(&f);
     let path = "/v1/workflows/TEST-1";
@@ -1865,11 +1876,7 @@ Respond with record with true as commit and state as state"#,
     drop(server);
 
     f.manifest["sequence"] = json!(6);
-    replace_compiled(
-        &mut f,
-        "program",
-        "Respond with record with false as commit",
-    );
+    replace_compiled(&mut f, "program", "Respond with:\n  commit: false");
     let server = VerifiedServer::start_inner(&f, None, Some(&dir));
     assert_eq!(advance(&server, 2, "different-release", "advance").0, 409);
     assert!(!f.dir.join("http-logs/different-release.jsonl").exists());
@@ -1918,7 +1925,7 @@ fn verified_workflow_can_reconcile_a_policy_log_without_a_state_commit() {
     replace_compiled(
         &mut f,
         "program",
-        "state equals record with true as recorded\nRespond with record with true as commit and state as state",
+        "Create a record named state:\n  recorded: true\nRespond with:\n  commit: true\n  state: state",
     );
     let dir = workflow_directory(&f);
     let staging_path = dir.join(format!("{}.pending", sha256(b"TEST-1")));
@@ -2184,8 +2191,24 @@ fn workspace_fixture(writes: u64) -> Fixture {
         &bytes(&f.requirements),
     )
     .unwrap();
-    replace_compiled(&mut f, "program", &file("app.dvl"));
-    replace_compiled(&mut f, "policy", &file("policy.dvl"));
+    // Revision 1 predates the grammar change. Use the Mini compiler's
+    // captured bytecode for that exact source, under the test keys only.
+    for (id, name, data) in [
+        (
+            "program",
+            "app.dvl",
+            include_str!("fixtures/completeness/app.bytecode.json"),
+        ),
+        (
+            "policy",
+            "policy.dvl",
+            include_str!("fixtures/completeness/policy.bytecode.json"),
+        ),
+    ] {
+        let compiled: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(compiled["source_hash"], sha256(file(name).as_bytes()));
+        replace_bytecode(&mut f, id, data);
+    }
     let mut permissions: Value = serde_json::from_str(&file("limits.json")).unwrap();
     permissions["format"] = json!("devlish-runtime-permissions");
     permissions["format_version"] = json!(1);
@@ -2735,4 +2758,128 @@ fn checklist_partial_log_write_never_publishes_a_result() {
     cmd["session_id"] = json!("recovery");
     assert_eq!(send(&server, &cmd).0, 200);
     assert_eq!(fs::read(logs.join("baseline.jsonl")).unwrap(), baseline);
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_server_owns_the_process_and_redacts_events() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new();
+    let root = f.dir.canonicalize().unwrap();
+    let workspaces = root.join("workspaces");
+    fs::create_dir(&workspaces).unwrap();
+    let ws = workspaces.join("DEMO-11");
+    fs::create_dir(&ws).unwrap();
+    fs::write(ws.join(".git"), "fixture").unwrap();
+    let exe = root.join("fixture");
+    fs::write(
+        &exe,
+        r#"#!/bin/sh
+cat >/dev/null
+test -z "$DEVLISH_SERVE_TOKEN" || exit 5
+echo $$ >> runs
+echo '{"type":"item.completed","item":{"type":"command_execution","command":"secret"}}'
+if test "$(basename "$PWD")" = DEMO-11 && test $(wc -l < runs) -gt 1; then exec sleep 30; fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    replace_json(
+        &mut f,
+        "permissions",
+        json!({"format":"devlish-runtime-permissions","format_version":1,"allowed_effects":["call_service","respond"],"instruction_limit":1000,"effect_budget":{"total":2,"per_effect":{"call_service":1,"respond":1}}}),
+    );
+    replace_json(
+        &mut f,
+        "tool-catalog",
+        json!({"format":"devlish-tool-catalog","format_version":1,"host_effects":["call_service","respond"],"worker":{"workspaces":workspaces,"executable":exe,"sha256":sha256(&fs::read(&exe).unwrap())}}),
+    );
+    if let Some(desk) = std::env::var_os("POLARIS_TEST_CHECKOUT") {
+        let source = PathBuf::from(desk).join("workflows/worker");
+        f.manifest["policy_id"] = json!("polaris.worker_policy");
+        f.requirements["policy_id"] = json!("polaris.worker_policy");
+        f.profile["admission_state"] = json!("worker-admission.json");
+        devlish_audit::admission::initialize(
+            &root.join("worker-admission.json"),
+            &bytes(&f.requirements),
+        )
+        .unwrap();
+        replace_compiled(
+            &mut f,
+            "policy",
+            &fs::read_to_string(source.join("policy.dvl")).unwrap(),
+        );
+        replace_compiled(
+            &mut f,
+            "program",
+            &fs::read_to_string(source.join("workflow.dvl")).unwrap(),
+        );
+    } else {
+        replace_compiled(&mut f, "program", "Get assignment from the caller with prompt \"Assignment?\"\nCreate worker entry with assignment as assignment\nRespond with true");
+    }
+    let server = VerifiedServer::start(&f);
+    let pin = sha256(&bytes(&f.manifest));
+    let run = |id: &str, a: Value| {
+        server.request(
+            "POST",
+            "/v1/run",
+            true,
+            &json!({"session_id":id,"expected_release_sha256":pin,"input":{"assignment":a}})
+                .to_string(),
+        )
+    };
+    let job = json!({"issue":"DEMO-11","plan":{}});
+    let response = run("first", job.clone());
+    assert_eq!(response.0, 200, "{response:?}");
+    assert_eq!(run("first", job.clone()).0, 409);
+    assert_eq!(server.request("GET", "/v1/workers/first", false, "").0, 401);
+    let wait = |id: &str| {
+        for _ in 0..60 {
+            let (_, v) = server.request("GET", &format!("/v1/workers/{id}"), true, "");
+            if v["phase"] != "working" {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("worker did not finish")
+    };
+    let v = wait("first");
+    assert_eq!(v["phase"], "finished", "{v}");
+    assert_eq!(v["events"], json!(["Local command finished."]));
+    assert!(!v.to_string().contains("secret"));
+    assert_eq!(
+        fs::read_to_string(ws.join("runs")).unwrap().lines().count(),
+        1
+    );
+    assert_eq!(run("second", job).0, 200);
+    assert_eq!(run("cancel", json!({"stop":"second"})).0, 200);
+    assert_eq!(wait("second")["phase"], "exited");
+
+    if let Some(desk) = std::env::var_os("POLARIS_TEST_CHECKOUT") {
+        let deployment = root.join("polaris-worker");
+        fs::create_dir_all(deployment.join("credentials")).unwrap();
+        fs::write(deployment.join("current"), pin).unwrap();
+        let token = deployment.join("credentials/DEVLISH_SERVE_TOKEN");
+        fs::write(&token, "a".repeat(64)).unwrap();
+        fs::set_permissions(token, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(Command::new("node")
+            .current_dir(desk)
+            .args([
+                "--test",
+                "--test-name-pattern=attempt: manual",
+                "tests/dispatch.test.mjs"
+            ])
+            .env("TEST_WORKER_ROOT", &root)
+            .env("TEST_WORKER_PORT", server.url.rsplit(':').next().unwrap())
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            fs::read_to_string(workspaces.join("DEMO-10/runs"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+    }
 }
