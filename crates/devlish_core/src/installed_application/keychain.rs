@@ -17,11 +17,12 @@ fn identity(value: &str) -> Result<CString> {
 }
 
 #[cfg(all(target_os = "macos", devlish_keychain))]
-fn request(
+fn request_inner(
     service: &str,
     id: &str,
     pin: Option<&[u8; 32]>,
     signing: Option<(&str, &[u8])>,
+    enrollment: Option<&str>,
 ) -> Result<Vec<u8>> {
     use std::ffi::c_char;
     extern "C" {
@@ -37,7 +38,8 @@ fn request(
     }
     let service = identity(service)?;
     let id = identity(id)?;
-    let summary = CString::new(signing.map_or("", |s| s.0)).map_err(msg)?;
+    let summary =
+        CString::new(enrollment.unwrap_or_else(|| signing.map_or("", |s| s.0))).map_err(msg)?;
     let mut output = [0u8; 64];
     // Swift copies the input synchronously and returns at most 64 public bytes.
     let n = unsafe {
@@ -58,11 +60,12 @@ fn request(
 }
 
 #[cfg(not(all(target_os = "macos", devlish_keychain)))]
-fn request(
+fn request_inner(
     service: &str,
     id: &str,
     _: Option<&[u8; 32]>,
     _: Option<(&str, &[u8])>,
+    _: Option<&str>,
 ) -> Result<Vec<u8>> {
     identity(service)?;
     identity(id)?;
@@ -180,6 +183,80 @@ fn attest(root: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
+fn publisher_digest() -> Result<String> {
+    Ok(sha256(&devlish_audit::read_bounded(
+        &std::env::current_exe().map_err(msg)?,
+        MAX_ARTIFACT_BYTES,
+    )?))
+}
+
+fn enroll_routine(service: &str, root: &Path, check: bool) -> Result<()> {
+    if service == BUILDER_SERVICE {
+        return Err("builder cannot authorize releases".into());
+    }
+    use devlish_audit::release::RoutineScope;
+    private(root)?;
+    let dir = open_dir(root)?;
+    let current = String::from_utf8(bytes(&dir, "current", 64)?).map_err(msg)?;
+    if current.len() != 64 || !current.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid release pointer".into());
+    }
+    let package = inspect(&root.join("releases").join(&current), root, None, None)?;
+    let state: Value =
+        serde_json::from_slice(&bytes(&dir, "admission.json", MAX_METADATA_BYTES)?).map_err(msg)?;
+    let m = &package.manifest;
+    if package.digest != current
+        || state["accepted_manifest_sha256"] != current
+        || state["minimum_sequence"] != m.sequence
+    {
+        return Err("routine enrollment requires the currently admitted release".into());
+    }
+    let scope = RoutineScope {
+        authority: package.verified.manifest_signature.signer_key_id.clone(),
+        authority_sha256: package
+            .verified
+            .manifest_signature
+            .signer_public_key_sha256
+            .clone(),
+        baseline: current,
+        publisher: publisher_digest()?,
+        controls: RoutineScope::controls(m)?,
+        after_sequence: m.sequence,
+        expires: package.revocations_valid_until,
+    };
+    let id = scope.key_id()?;
+    let summary = format!("{} · {} · {}\n{} · {}\nPolicy {} @ {}\nBaseline {}\nPublisher {}\nUntil {}\nAllow automatic program, source and build evidence updates and renewals. Keep the runtime, tools and access controls fixed.",
+            m.workflow,m.environment,m.target,m.repository,m.commit,m.policy_id,m.policy_version,scope.baseline,scope.publisher,expiration(scope.expires)?);
+    if summary.len() > 1200
+        || summary.lines().count() != 7
+        || summary
+            .chars()
+            .any(|c| !c.is_ascii_graphic() && !matches!(c, ' ' | '·' | '\n'))
+    {
+        return Err("invalid enrollment display".into());
+    }
+    identity(service)?;
+    if check {
+        println!("{summary}\n{id}");
+        return Ok(());
+    }
+    let public = request_inner(service, &id, None, None, Some(&summary))?;
+    println!(
+        "{}",
+        json!({"id":id,"public_key_hex":hex(&public),"purposes":["release-manifest"],"revoked":false,"routine":scope})
+    );
+    Ok(())
+}
+
+fn request(
+    service: &str,
+    id: &str,
+    pin: Option<&[u8; 32]>,
+    signing: Option<(&str, &[u8])>,
+) -> Result<Vec<u8>> {
+    request_inner(service, id, pin, signing, None)
+}
+
 pub(crate) fn keychain_command(args: &[String]) -> Result<()> {
     match args {
         [action] if action == "enroll-checklist-builder" => {
@@ -191,7 +268,7 @@ pub(crate) fn keychain_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         [action, root, kind] if action == "attest-checklist" => attest(root, kind),
-        [action, service, id] if action == "enroll" && service != BUILDER_SERVICE => {
+        [action, service, id] if action == "enroll" && service != BUILDER_SERVICE && !id.starts_with("routine-v1-") => {
             let public = request(service, id, None, None)?;
             println!(
                 "{}",
@@ -199,7 +276,13 @@ pub(crate) fn keychain_command(args: &[String]) -> Result<()> {
             );
             Ok(())
         }
-        _ => Err("usage: keychain enroll SERVICE KEY_ID".into()),
+        [action, service, root] if action == "enroll-routine" => {
+            enroll_routine(service, Path::new(root), false)
+        }
+        [action, service, root, flag] if action == "enroll-routine" && flag == "--check" => {
+            enroll_routine(service, Path::new(root), true)
+        }
+        _ => Err("usage: keychain enroll SERVICE KEY_ID | keychain enroll-routine SERVICE DEPLOYMENT [--check]".into()),
     }
 }
 
@@ -244,10 +327,28 @@ pub(super) fn package(args: &[String], manifest: &[u8], m: &Manifest, source: &F
     if service == BUILDER_SERVICE {
         return Err("builder cannot authorize releases".into());
     }
-    let id = &args[5];
     let trust = devlish_audit::read_bounded(Path::new(&args[7]), MAX_METADATA_BYTES)?;
     let requirements = devlish_audit::read_bounded(Path::new(&args[9]), MAX_METADATA_BYTES)?;
-    let pin = check_signing_request(manifest, &current_requirements(&requirements)?, &trust, id)?;
+    let current = current_requirements(&requirements)?;
+    let selected;
+    let id = if args[5] == "@routine" {
+        selected = devlish_audit::release::select_routine(
+            manifest,
+            &current,
+            &trust,
+            &publisher_digest()?,
+        )?;
+        &selected
+    } else {
+        &args[5]
+    };
+    let pin = check_signing_request(manifest, &current, &trust, id)?;
+    if id.starts_with("routine-v1-") {
+        let scope = devlish_audit::release::routine_scope(&trust, id)?;
+        if publisher_digest()? != scope.publisher {
+            return Err("publisher changed; authorize a new routine key on this Mac".into());
+        }
+    }
     let mut permissions = Vec::new();
     visit_artifacts(m, source, |artifact, data| {
         if artifact.role == Role::Permissions {
@@ -306,7 +407,13 @@ pub(super) fn package(args: &[String], manifest: &[u8], m: &Manifest, source: &F
         &current_requirements(&requirements)?,
         |id| bytes(source, id, MAX_ARTIFACT_BYTES),
     )?;
-    write_package(output, source, m, manifest, &envelope)
+    write_package(output, source, m, manifest, &envelope)?;
+    eprintln!(
+        "Release signed by {id}. Sequence {}. Manifest SHA-256 {}.",
+        m.sequence,
+        sha256(manifest)
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -356,6 +463,10 @@ mod tests {
     #[test]
     fn invalid_arguments_never_enter_enrollment() {
         assert!(keychain_command(&["enroll".into(), "service".into()]).is_err());
+        assert!(
+            keychain_command(&["enroll".into(), "service".into(), "routine-v1-test".into()])
+                .is_err()
+        );
         assert!(keychain_command(&["sign".into(), "service".into(), "key".into()]).is_err());
     }
 }

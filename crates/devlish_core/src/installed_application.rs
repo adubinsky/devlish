@@ -117,6 +117,7 @@ fn now() -> Result<u64> {
 }
 
 struct Package {
+    revocations_valid_until: u64,
     manifest: Manifest,
     digest: String,
     verified: ReleaseVerification,
@@ -218,6 +219,7 @@ fn inspect(
         return Err("installed profile differs from operator bindings".into());
     }
     Ok(Package {
+        revocations_valid_until: req.revocations_valid_until,
         manifest: m,
         digest: sha256(&manifest),
         verified,

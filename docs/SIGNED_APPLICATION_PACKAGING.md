@@ -69,6 +69,64 @@ artifacts and required build evidence before packaging. Use a new output
 directory. Cancellation leaves the deployment untouched. The operator still
 controls installation, revocation data and the durable rollback floor.
 
+## Authorize routine publishing on a Mac
+
+Use the operator key for installations, runtime upgrades, publisher changes and
+changes to permissions or policy. Keep its user presence requirement. A separate
+routine key can sign a new skill program and its source and build evidence, or
+renew the same artifacts. Each release still needs a new sequence and must
+match the current operator requirements, including the approved source commit.
+Polaris task approval remains separate.
+
+Before you change trust, check that the installed bootstrap, runtime, and offline
+verifier all support the routine field. Older versions reject it and can stop
+the service on restart. Complete the approved software upgrade first. Preserve
+the admission floor, workflow records, credentials and logs. Do not replace
+the installed command during a bundle update.
+
+Use an operator-controlled publisher binary from a stable installation path.
+Keep its build unchanged between releases. Preview the grant with the current
+operator-signed deployment.
+
+```sh
+service=org.example.routine
+"$publisher" keychain enroll-routine "$service" "$DEPLOYMENT" --check
+```
+
+Check the baseline, publisher digest, policy and expiry. To enroll, omit
+`--check` and confirm the Mac prompt. The output is a public trust entry.
+Verify the entry independently. Add the complete entry to the operator trust
+keys and its ID to the authorized release keys. Retain the operator key.
+Enrollment does not change either file. Protect the files from publisher and
+candidate writes. Never register the routine public key as an unrestricted key.
+
+Use the same signing command for each eligible publication or renewal.
+
+```sh
+"$publisher" pack-application "$ARTIFACTS" --manifest manifest.json \
+  --keychain "$service" @routine --trust "$DEPLOYMENT/trust.json" \
+  --requirements "$DEPLOYMENT/requirements.json" --output "$BUNDLE"
+```
+
+The Mac must be unlocked. The publisher selects one matching key. It stops if
+the selection is ambiguous, the publisher changed, or access requires a prompt.
+It never switches to the operator key automatically. Keep the signed bundle
+and signing log. Install with the normal verified update procedure.
+
+The account ID binds the authority ID and public key digest, the baseline
+manifest, publisher digest, sequence floor, control digest and revocation
+deadline. Both publisher and verifier check the artifact inventory, runtime,
+compiler, tools, verifier, permissions, containment and policy. The destination
+also checks the current release requirements and durable admission floor.
+The publisher checks its own executable digest locally. This does not attest
+to the identity of a remote process.
+
+Revoke the routine entry before replacing its publisher or changing the
+approved controls. Revocation of the authority or baseline also stops routine
+admission. Plan the replacement release before revocation. A routine signature
+cannot extend the approved revocation window. To change that window, get a
+fresh operator decision and authorize a new grant from an operator-signed release.
+
 ## Provision at first launch
 
 A platform-authenticated app may include a trusted operator directory with
