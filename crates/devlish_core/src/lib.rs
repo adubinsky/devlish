@@ -18,6 +18,8 @@ pub mod receipt_issuer;
 #[cfg(feature = "native")]
 pub mod receipt_journal;
 #[cfg(feature = "native")]
+pub mod bridge;
+#[cfg(feature = "native")]
 pub mod service;
 #[cfg(all(test, feature = "native", target_os = "linux", target_arch = "x86_64"))]
 mod tool_broker_test_support;
