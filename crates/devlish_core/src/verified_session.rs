@@ -650,6 +650,8 @@ mod tests {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerRoute {
+    #[serde(default)]
+    pub recovery_release: Option<String>,
     pub workspaces: std::path::PathBuf,
     pub executable: std::path::PathBuf,
     pub sha256: String,

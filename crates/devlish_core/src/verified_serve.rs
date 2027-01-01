@@ -308,6 +308,7 @@ fn handle(mut request: Request, state: &State) -> Result<(), String> {
             return reply(request, 412, json!({"error":"pin worker release"}));
         }
         host.worker = Some(worker::Binding {
+            profile: state.profile.clone(),
             route,
             logs: state.logs.clone(),
             id: command.session_id.clone(),
